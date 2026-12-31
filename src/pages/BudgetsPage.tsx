@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
 import {
+  Check,
   CheckCircle2,
   Copy,
   Edit3,
   Plus,
   RefreshCcw,
+  RotateCcw,
 } from 'lucide-react';
 import { useFinance } from '../store/FinanceContext';
 import type { BudgetItem } from '../types/finance';
@@ -26,6 +28,7 @@ export const BudgetsPage: React.FC<BudgetsPageProps> = ({ onOpenTransaction }) =
     budgetProgress,
     privacyMode,
     saveBudgetItem,
+    toggleBudgetCompleted,
     startNextMonthFromCurrent,
     materializeCurrentMonthBudgets,
   } = useFinance();
@@ -256,22 +259,45 @@ export const BudgetsPage: React.FC<BudgetsPageProps> = ({ onOpenTransaction }) =
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0">
-                    {!isPaid && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onOpenTransaction({
-                            initialType: 'gider',
-                            initialAmount: bp.remainingTry,
-                            initialPrimaryTag: bp.item.tag,
-                            initialBudgetItemId: bp.item.id,
-                            initialNote: bp.item.name,
-                          })
-                        }
-                        className="px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-xs font-bold cursor-pointer"
-                      >
-                        Öde
-                      </button>
+                    {!isPaid ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void toggleBudgetCompleted(bp.item.id)}
+                          title="Bu ay için tamamlandı işaretle"
+                          className="p-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-300 cursor-pointer"
+                          aria-label="Tamamlandı işaretle"
+                        >
+                          <Check className="w-3.5 h-3.5 stroke-[2.6]" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenTransaction({
+                              initialType: 'gider',
+                              initialAmount: bp.remainingTry,
+                              initialPrimaryTag: bp.item.tag,
+                              initialBudgetItemId: bp.item.id,
+                              initialNote: bp.item.name,
+                            })
+                          }
+                          className="px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-xs font-bold cursor-pointer"
+                        >
+                          Öde
+                        </button>
+                      </>
+                    ) : (
+                      bp.item.completed && (
+                        <button
+                          type="button"
+                          onClick={() => void toggleBudgetCompleted(bp.item.id)}
+                          title="Tamamlandı işaretini geri al"
+                          className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          Geri Al
+                        </button>
+                      )
                     )}
                     <button
                       type="button"
@@ -305,7 +331,11 @@ export const BudgetsPage: React.FC<BudgetsPageProps> = ({ onOpenTransaction }) =
                         Bütçe +{formatTRY(bp.overBudgetTry, privacyMode)} aşıldı
                       </span>
                     ) : isPaid ? (
-                      <span className="text-emerald-400 font-semibold">Tamamlandı</span>
+                      <span className="text-emerald-400 font-semibold">
+                        {bp.item.completed && bp.spentTry < bp.plannedTry
+                          ? 'Tamamlandı (Manuel)'
+                          : 'Tamamlandı'}
+                      </span>
                     ) : (
                       <span className="text-amber-300 font-semibold">
                         Kalan: {formatTRY(bp.remainingTry, privacyMode)}

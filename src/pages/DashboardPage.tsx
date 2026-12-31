@@ -1,10 +1,11 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowLeftRight,
   ArrowUpRight,
   Banknote,
   Building2,
+  Check,
   CheckCircle2,
   ChevronRight,
   Sparkles,
@@ -33,7 +34,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
     monthTransactions,
     privacyMode,
     connection,
+    toggleBudgetCompleted,
   } = useFinance();
+
+  const [showAllPending, setShowAllPending] = useState(false);
 
   const runningBalances = useMemo(
     () => computeRunningBalances(monthConfig, monthTransactions),
@@ -244,21 +248,21 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         {/* Unpaid Shortcuts */}
         {unpaidBudgets.length > 0 ? (
           <div className="space-y-2 pt-1">
-            {unpaidBudgets.slice(0, 4).map((bp) => (
+            {(showAllPending ? unpaidBudgets : unpaidBudgets.slice(0, 5)).map((bp) => (
               <div
                 key={bp.item.id}
-                className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-2xl bg-slate-950/70 border border-slate-800/70"
+                className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-2xl bg-slate-950/70 border border-slate-800/70"
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-semibold text-slate-100 truncate">{bp.item.name}</span>
                     {bp.item.currency === 'CNY' && (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 font-medium">
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 font-medium shrink-0">
                         {bp.item.unitAmount} ¥
                       </span>
                     )}
                   </div>
-                  <div className="flex items-center gap-2 mt-0.5">
+                  <div className="flex items-center gap-2 mt-0.5 flex-wrap">
                     <span className="text-[11px] text-amber-300 font-semibold tabular-nums">
                       Kalan: {formatTRY(bp.remainingTry, privacyMode)}
                     </span>
@@ -269,23 +273,46 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                     )}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onOpenTransaction({
-                      initialType: 'gider',
-                      initialAmount: bp.remainingTry,
-                      initialPrimaryTag: bp.item.tag,
-                      initialBudgetItemId: bp.item.id,
-                      initialNote: bp.item.name,
-                    })
-                  }
-                  className="px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-xs font-bold shrink-0 cursor-pointer transition"
-                >
-                  Öde
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void toggleBudgetCompleted(bp.item.id)}
+                    title="Bu ay için tamamlandı işaretle (kalanı sıfırla)"
+                    className="p-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-300 cursor-pointer transition"
+                    aria-label={`${bp.item.name} tamamlandı işaretle`}
+                  >
+                    <Check className="w-3.5 h-3.5 stroke-[2.6]" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenTransaction({
+                        initialType: 'gider',
+                        initialAmount: bp.remainingTry,
+                        initialPrimaryTag: bp.item.tag,
+                        initialBudgetItemId: bp.item.id,
+                        initialNote: bp.item.name,
+                      })
+                    }
+                    className="px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-xs font-bold cursor-pointer transition"
+                  >
+                    Öde
+                  </button>
+                </div>
               </div>
             ))}
+
+            {unpaidBudgets.length > 5 && (
+              <button
+                type="button"
+                onClick={() => setShowAllPending((v) => !v)}
+                className="w-full py-2 rounded-xl bg-slate-950/60 hover:bg-slate-800/60 border border-slate-800/80 text-[11px] font-semibold text-slate-300 cursor-pointer transition"
+              >
+                {showAllPending
+                  ? 'Daha Az Göster'
+                  : `Bekleyen Tümünü Göster (+${unpaidBudgets.length - 5} kalem)`}
+              </button>
+            )}
           </div>
         ) : (
           <div className="flex items-center gap-2 text-xs text-emerald-300 bg-emerald-500/10 rounded-2xl px-3.5 py-3">

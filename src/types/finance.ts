@@ -35,6 +35,7 @@ export interface BudgetItem {
   currency: CurrencyType;
   unitAmount: number;
   active: boolean;
+  completed?: boolean; // manually marked as completed for this month even if spent < planned
   order: number;
 }
 

@@ -91,6 +91,7 @@ export function resolveBudgetsForMonth(
     ...b,
     id: `bud_${targetMonth}_${idx + 1}`,
     month: targetMonth,
+    completed: false,
     order: idx + 1,
   }));
 
@@ -140,6 +141,7 @@ export function propagateBudgetUpsertToFutureMonths(
         ...item,
         id: generateId(`bud_${futureMonth}`),
         month: futureMonth,
+        completed: false,
         order: maxOrder + 1,
       };
       nextBudgets = [...nextBudgets, createdFuture];
@@ -229,17 +231,19 @@ export function computeBudgetProgress(
       }, 0)
     );
 
-    const remainingTry = Math.max(0, round2(plannedTry - spentTry));
+    const isManuallyCompleted = item.completed === true;
+    const remainingTry = isManuallyCompleted ? 0 : Math.max(0, round2(plannedTry - spentTry));
     const overBudgetTry = Math.max(0, round2(spentTry - plannedTry));
-    const percent =
-      plannedTry > 0
+    const percent = isManuallyCompleted
+      ? 100
+      : plannedTry > 0
         ? Math.min(100, Math.round((spentTry / plannedTry) * 100))
         : spentTry > 0
           ? 100
           : 0;
 
     let status: BudgetProgress['status'] = 'pending';
-    if (remainingTry <= 0 && plannedTry > 0) {
+    if (isManuallyCompleted || (remainingTry <= 0 && plannedTry > 0)) {
       status = 'paid';
     } else if (spentTry > 0) {
       status = 'partial';

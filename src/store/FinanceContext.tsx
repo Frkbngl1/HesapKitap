@@ -70,6 +70,7 @@ interface FinanceContextValue {
   deleteTransaction: (id: string) => Promise<void>;
 
   saveBudgetItem: (item: Omit<BudgetItem, 'id'> & { id?: string }) => Promise<void>;
+  toggleBudgetCompleted: (id: string) => Promise<void>;
   deleteBudgetItem: (id: string) => Promise<void>;
   startNextMonthFromCurrent: (targetMonth: string, carryBalances: boolean) => Promise<void>;
   materializeCurrentMonthBudgets: (carryBalancesFromSource: boolean) => Promise<void>;
@@ -87,6 +88,38 @@ interface FinanceContextValue {
 const FinanceContext = createContext<FinanceContextValue | null>(null);
 
 const PRIVACY_KEY = 'hesapkitap_privacy_v1';
+const COMPLETED_BUDGETS_KEY = 'hesapkitap_completed_budgets_v1';
+
+function loadLocalCompletedMap(): Record<string, boolean> {
+  try {
+    const raw = localStorage.getItem(COMPLETED_BUDGETS_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveLocalCompletedFlag(id: string, completed: boolean): void {
+  try {
+    const map = loadLocalCompletedMap();
+    if (completed) map[id] = true;
+    else delete map[id];
+    localStorage.setItem(COMPLETED_BUDGETS_KEY, JSON.stringify(map));
+  } catch {
+    // ignore
+  }
+}
+
+function mergeLocalCompletedFlags(dataset: FinanceDataset): FinanceDataset {
+  const localMap = loadLocalCompletedMap();
+  if (Object.keys(localMap).length === 0) return dataset;
+  return {
+    ...dataset,
+    budgets: dataset.budgets.map((b) =>
+      b.completed !== undefined ? b : localMap[b.id] ? { ...b, completed: true } : b
+    ),
+  };
+}
 
 export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [connection, setConnection] = useState<ConnectionConfig>(() => loadConnectionConfig());
@@ -142,7 +175,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setSyncError(null);
     try {
       const remote = await sheetsApi.fetchAll(connection);
-      setDataset(remote);
+      setDataset(mergeLocalCompletedFlags(remote));
       setSyncStatus('synced');
       setLastSyncedAt(new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }));
     } catch (err) {
@@ -173,7 +206,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
           saveConnectionConfig(merged);
           setConnection(merged);
           const remote = await sheetsApi.fetchAll(merged);
-          setDataset(remote);
+          setDataset(mergeLocalCompletedFlags(remote));
           setSyncStatus('synced');
           setLastSyncedAt(new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }));
           showToast(`"${ping.sheetName}" tablosuna bağlanıldı!`, 'success');
@@ -382,6 +415,62 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
     },
     [connection, dataset.budgets, showToast, syncWrite]
+  );
+
+  const toggleBudgetCompleted = useCallback(
+    async (id: string) => {
+      const isInheritedCurrent = inheritedBudgetsFromMonth !== null;
+      const baseBudgets = isInheritedCurrent
+        ? [...dataset.budgets.filter((b) => b.month !== selectedMonth), ...monthBudgets]
+        : dataset.budgets;
+
+      const target = baseBudgets.find((b) => b.id === id);
+      if (!target) return;
+
+      const nextCompleted = !target.completed;
+      const updatedItem: BudgetItem = { ...target, completed: nextCompleted };
+      saveLocalCompletedFlag(updatedItem.id, nextCompleted);
+
+      setDataset((prev) => {
+        const prevBase = isInheritedCurrent
+          ? [...prev.budgets.filter((b) => b.month !== selectedMonth), ...monthBudgets]
+          : prev.budgets;
+        return {
+          ...prev,
+          budgets: prevBase.map((b) => (b.id === id ? updatedItem : b)),
+        };
+      });
+
+      showToast(
+        nextCompleted
+          ? `"${target.name}" bu ay için tamamlandı işaretlendi.`
+          : `"${target.name}" tekrar bekleyenlere alındı.`,
+        nextCompleted ? 'success' : 'info'
+      );
+
+      await syncWrite(async () => {
+        if (isInheritedCurrent) {
+          const monthItems = monthBudgets.map((b) => (b.id === id ? updatedItem : b));
+          await sheetsApi.copyBudgetsToMonth(
+            connection,
+            inheritedBudgetsFromMonth!,
+            selectedMonth,
+            monthItems
+          );
+        } else {
+          await sheetsApi.saveBudgetItem(connection, updatedItem);
+        }
+      });
+    },
+    [
+      connection,
+      dataset.budgets,
+      inheritedBudgetsFromMonth,
+      monthBudgets,
+      selectedMonth,
+      showToast,
+      syncWrite,
+    ]
   );
 
   const deleteBudgetItem = useCallback(
@@ -707,6 +796,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     saveTransaction,
     deleteTransaction,
     saveBudgetItem,
+    toggleBudgetCompleted,
     deleteBudgetItem,
     startNextMonthFromCurrent,
     materializeCurrentMonthBudgets,

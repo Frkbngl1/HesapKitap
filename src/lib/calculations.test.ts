@@ -176,6 +176,46 @@ describe('computePlannedTry & computeBudgetProgress', () => {
     expect(progress[2].spentTry).toBe(0); // Turkcell stays unpaid
     expect(progress[2].remainingTry).toBe(575);
   });
+
+  it('zeroes remaining amount when a budget item is manually marked completed without affecting future months', () => {
+    const items: BudgetItem[] = [
+      {
+        id: 'b_aidat',
+        month: '2026-12',
+        name: 'Aidat',
+        tag: 'Aidat',
+        currency: 'TRY',
+        unitAmount: 5000,
+        active: true,
+        completed: true,
+        order: 1,
+      },
+    ];
+    const txs: Transaction[] = [
+      {
+        id: 't_aidat',
+        date: '2026-12-04',
+        month: '2026-12',
+        type: 'gider',
+        wallet: 'Banka',
+        amount: 4455.94,
+        primaryTag: 'Aidat',
+        extraTags: [],
+        budgetItemId: 'b_aidat',
+        note: 'Aidat',
+        createdAt: '2026-12-04T10:00:00Z',
+      },
+    ];
+
+    const prog = computeBudgetProgress(items, txs, 7.64);
+    expect(prog[0].status).toBe('paid');
+    expect(prog[0].remainingTry).toBe(0);
+    expect(prog[0].percent).toBe(100);
+
+    // Future month projection must reset completed to false
+    const nextMonthRes = resolveBudgetsForMonth(items, '2027-01');
+    expect(nextMonthRes.items[0].completed).toBe(false);
+  });
 });
 
 describe('computeMonthSummary (Banka, Nakit, Transfer & Tahmini Kalan)', () => {
