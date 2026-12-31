@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { ArrowLeftRight, Banknote, Building2, Check, Plus, Trash2, X } from 'lucide-react';
 import type { Transaction, TransactionType, WalletType } from '../types/finance';
 import { useFinance } from '../store/FinanceContext';
-import { getTodayIso, normalizeText } from '../lib/calculations';
+import { getTodayIso, normalizeText, parseMoneyInput } from '../lib/calculations';
 import { TAG_COLOR_OPTIONS, TagIcon } from './TagIcon';
 
 export interface TransactionDraft {
@@ -101,7 +101,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ open, draft,
 
   if (!open) return null;
 
-  const parsedAmount = parseFloat(amountStr.replace(',', '.'));
+  const parsedAmount = parseMoneyInput(amountStr);
   const canSubmit = !isNaN(parsedAmount) && parsedAmount > 0 && (type === 'transfer' || primaryTag.trim().length > 0);
 
   const handleSelectPrimaryTag = (tagName: string) => {

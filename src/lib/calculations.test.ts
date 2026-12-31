@@ -5,6 +5,7 @@ import {
   computeOvertime,
   computePlannedTry,
   computeTagBreakdown,
+  parseMoneyInput,
 } from './calculations';
 import type { BudgetItem, MonthConfig, Tag, Transaction } from '../types/finance';
 
@@ -274,5 +275,16 @@ describe('computeTagBreakdown', () => {
     expect(breakdown[0].percent).toBe(75);
     expect(breakdown[1].tagName).toBe('Alışveriş');
     expect(breakdown[1].percent).toBe(25);
+  });
+});
+
+describe('parseMoneyInput', () => {
+  it('parses Turkish thousands dots and decimal commas accurately', () => {
+    expect(parseMoneyInput('16.000')).toBe(16000);
+    expect(parseMoneyInput('1.250.000')).toBe(1250000);
+    expect(parseMoneyInput('16.000,50')).toBe(16000.5);
+    expect(parseMoneyInput('239,99')).toBe(239.99);
+    expect(parseMoneyInput('239.99')).toBe(239.99);
+    expect(parseMoneyInput('16000')).toBe(16000);
   });
 });

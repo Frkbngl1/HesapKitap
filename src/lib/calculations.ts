@@ -15,6 +15,32 @@ export function round2(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
+/**
+ * Parses both Turkish ("16.000", "16.000,50", "239,99") and standard ("16000", "239.99") numbers.
+ */
+export function parseMoneyInput(raw: string): number {
+  const cleaned = raw.trim().replace(/\s+/g, '');
+  if (!cleaned) return NaN;
+
+  // Both '.' and ',' present -> assume Turkish format (dots = thousands, comma = decimal)
+  if (cleaned.includes('.') && cleaned.includes(',')) {
+    const normalized = cleaned.replace(/\./g, '').replace(',', '.');
+    return parseFloat(normalized);
+  }
+
+  // Only ',' present -> decimal comma
+  if (cleaned.includes(',')) {
+    return parseFloat(cleaned.replace(',', '.'));
+  }
+
+  // Only '.' present: if matches thousands grouping like "16.000" or "1.250.000"
+  if (/^-?\d{1,3}(\.\d{3})+$/.test(cleaned)) {
+    return parseFloat(cleaned.replace(/\./g, ''));
+  }
+
+  return parseFloat(cleaned);
+}
+
 export function normalizeText(value: string): string {
   return value.trim().toLocaleLowerCase('tr-TR');
 }

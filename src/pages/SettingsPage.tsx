@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { useFinance } from '../store/FinanceContext';
 import type { Tag, TagScope } from '../types/finance';
-import { computeOvertime, formatMonthLabel, formatTRY } from '../lib/calculations';
+import { computeOvertime, formatMonthLabel, formatTRY, parseMoneyInput } from '../lib/calculations';
 import { TAG_COLOR_OPTIONS, TAG_ICON_OPTIONS, TagIcon } from '../components/TagIcon';
 import type { TransactionDraft } from '../components/TransactionModal';
 
@@ -93,11 +93,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onOpenTransaction })
 
   const handleSaveOpeningBalances = async (e: React.FormEvent) => {
     e.preventDefault();
+    const bankVal = parseMoneyInput(bankOpenStr);
+    const cashVal = parseMoneyInput(cashOpenStr);
     await saveMonthConfig({
       ...monthConfig,
       month: selectedMonth,
-      bankOpeningBalance: parseFloat(bankOpenStr.replace(',', '.')) || 0,
-      cashOpeningBalance: parseFloat(cashOpenStr.replace(',', '.')) || 0,
+      bankOpeningBalance: isNaN(bankVal) ? 0 : bankVal,
+      cashOpeningBalance: isNaN(cashVal) ? 0 : cashVal,
     });
   };
 
@@ -112,7 +114,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onOpenTransaction })
   };
 
   const handleSaveSalary = async () => {
-    const val = parseFloat(salaryInput.replace(',', '.'));
+    const val = parseMoneyInput(salaryInput);
     if (isNaN(val) || val <= 0) {
       showToast('Geçerli bir maaş tutarı girin.', 'error');
       return;

@@ -20,11 +20,15 @@ export const BudgetsPage: React.FC<BudgetsPageProps> = ({ onOpenTransaction }) =
   const {
     dataset,
     selectedMonth,
+    monthBudgets,
     monthSummary,
     budgetProgress,
     privacyMode,
+    saveBudgetItem,
     startNextMonthFromCurrent,
   } = useFinance();
+
+  const inactiveBudgets = monthBudgets.filter((b) => !b.active);
 
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'paid'>('all');
   const [modalOpen, setModalOpen] = useState(false);
@@ -293,6 +297,57 @@ export const BudgetsPage: React.FC<BudgetsPageProps> = ({ onOpenTransaction }) =
             );
           })}
         </div>
+      )}
+
+      {/* Inactive / Paused Budgets (Never vanish!) */}
+      {inactiveBudgets.length > 0 && (
+        <section className="space-y-2 pt-2">
+          <div className="flex items-center justify-between px-1">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+              Pasif Kalemler ({inactiveBudgets.length}) — Tahmini Kalan&apos;a dahil değil
+            </h3>
+          </div>
+          <div className="space-y-2">
+            {inactiveBudgets.map((item) => (
+              <div
+                key={item.id}
+                className="rounded-2xl p-3.5 bg-slate-900/50 border border-slate-800/80 flex items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-semibold text-slate-300 truncate">{item.name}</span>
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">
+                      Pasif
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 tabular-nums mt-0.5">
+                    {item.currency === 'CNY'
+                      ? `${item.unitAmount} CNY`
+                      : formatTRY(item.unitAmount, privacyMode)}{' '}
+                    • {item.tag}
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void saveBudgetItem({ ...item, active: true })}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-xs font-bold cursor-pointer"
+                  >
+                    Aktif Et
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleEdit(item)}
+                    className="p-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-300 cursor-pointer"
+                    aria-label="Düzenle"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
       )}
 
       <BudgetModal

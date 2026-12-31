@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Trash2, X } from 'lucide-react';
 import type { BudgetItem, CurrencyType } from '../types/finance';
 import { useFinance } from '../store/FinanceContext';
-import { formatTRY } from '../lib/calculations';
+import { formatTRY, parseMoneyInput } from '../lib/calculations';
 
 interface BudgetModalProps {
   open: boolean;
@@ -30,16 +30,18 @@ export const BudgetModal: React.FC<BudgetModalProps> = ({ open, editing, onClose
       setActive(editing.active);
     } else {
       setName('');
-      setTag(dataset.tags[0]?.name ?? 'Alışveriş');
+      const firstExpenseTag = dataset.tags.find((t) => t.active && t.type !== 'gelir')?.name ?? 'Alışveriş';
+      setTag(firstExpenseTag);
       setCurrency('TRY');
       setUnitAmountStr('');
       setActive(true);
     }
-  }, [open, editing, dataset.tags]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, editing]);
 
   if (!open) return null;
 
-  const parsedUnit = parseFloat(unitAmountStr.replace(',', '.'));
+  const parsedUnit = parseMoneyInput(unitAmountStr);
   const validAmount = !isNaN(parsedUnit) && parsedUnit > 0;
   const previewTry =
     currency === 'CNY'
@@ -153,15 +155,24 @@ export const BudgetModal: React.FC<BudgetModalProps> = ({ open, editing, onClose
             </div>
           )}
 
-          <label className="flex items-center gap-2.5 text-xs text-slate-300 cursor-pointer pt-1">
-            <input
-              type="checkbox"
-              checked={active}
-              onChange={(e) => setActive(e.target.checked)}
-              className="w-4 h-4 accent-emerald-500 rounded"
-            />
-            Tahmini Kalan hesabına dahil et (Aktif)
-          </label>
+          <button
+            type="button"
+            onClick={() => setActive((v) => !v)}
+            className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl border text-xs transition cursor-pointer ${
+              active
+                ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-200'
+                : 'bg-slate-950 border-slate-800 text-slate-400'
+            }`}
+          >
+            <span>Tahmini Kalan hesabına dahil et</span>
+            <span
+              className={`px-2 py-0.5 rounded-md font-bold text-[11px] ${
+                active ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-400'
+              }`}
+            >
+              {active ? 'Aktif' : 'Pasif'}
+            </span>
+          </button>
 
           <div className="flex items-center gap-2.5 pt-2 pb-safe">
             {editing && (
