@@ -441,10 +441,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onOpenTransaction })
             return (
               <div
                 key={t.id}
-                className={`inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1.5 rounded-xl border text-xs transition ${
+                className={`inline-flex items-center gap-1 pl-2.5 pr-1.5 py-1.5 rounded-xl border text-xs transition ${
                   isEditingThis
                     ? 'bg-emerald-500/15 border-emerald-500/40'
-                    : 'bg-slate-950 border-slate-800'
+                    : !t.active
+                      ? 'bg-slate-950/40 border-slate-800/60 opacity-55'
+                      : 'bg-slate-950 border-slate-800'
                 }`}
               >
                 <button
@@ -465,7 +467,16 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onOpenTransaction })
                   className="inline-flex items-center gap-1.5 text-slate-200 hover:text-white cursor-pointer"
                 >
                   <TagIcon name={t.icon} className="w-3.5 h-3.5" style={{ color: t.color }} />
-                  <span>{t.name}</span>
+                  <span className={!t.active ? 'line-through text-slate-400' : ''}>{t.name}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void saveTag({ ...t, active: !t.active })}
+                  title={t.active ? 'Yeni işlemlerde gizle (arşivle)' : 'Tekrar göster (aktif et)'}
+                  className="p-1 text-slate-500 hover:text-amber-300 cursor-pointer"
+                  aria-label={t.active ? `${t.name} etiketini gizle` : `${t.name} etiketini göster`}
+                >
+                  {t.active ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3 text-amber-400" />}
                 </button>
                 <button
                   type="button"

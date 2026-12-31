@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { ArrowLeftRight, Banknote, Building2, Check, Plus, Trash2, X } from 'lucide-react';
 import type { Transaction, TransactionType, WalletType } from '../types/finance';
 import { useFinance } from '../store/FinanceContext';
-import { getTodayIso, normalizeText, parseMoneyInput } from '../lib/calculations';
+import { formatTRY, getTodayIso, normalizeText, parseMoneyInput } from '../lib/calculations';
 import { TAG_COLOR_OPTIONS, TagIcon } from './TagIcon';
 
 export interface TransactionDraft {
@@ -28,6 +28,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ open, draft,
     dataset,
     selectedMonth,
     monthBudgets,
+    budgetProgress,
     saveTransaction,
     deleteTransaction,
     saveTag,
@@ -84,13 +85,74 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ open, draft,
     setNewTagName('');
   }, [open, editing, draft, selectedMonth, dataset.settings.defaultWallet]);
 
+  // Sort primary tags by real usage frequency so most-used tags appear first
   const availableTags = useMemo(() => {
-    return dataset.tags.filter((t) => {
-      if (!t.active) return false;
-      if (type === 'transfer') return false;
-      return t.type === 'ikisi' || t.type === type;
-    });
-  }, [dataset.tags, type]);
+    if (type === 'transfer') return [];
+    const freq = new Map<string, number>();
+    for (const tx of dataset.transactions) {
+      if (tx.type === type && tx.primaryTag) {
+        const k = normalizeText(tx.primaryTag);
+        freq.set(k, (freq.get(k) ?? 0) + 1);
+      }
+    }
+    return dataset.tags
+      .filter((t) => t.active && (t.type === 'ikisi' || t.type === type))
+      .sort((a, b) => {
+        const diff = (freq.get(normalizeText(b.name)) ?? 0) - (freq.get(normalizeText(a.name)) ?? 0);
+        return diff;
+      });
+  }, [dataset.tags, dataset.transactions, type]);
+
+  // Active budget tags for visual indicator dot
+  const activeBudgetTagSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const b of monthBudgets) {
+      if (b.active && b.tag) set.add(normalizeText(b.tag));
+    }
+    return set;
+  }, [monthBudgets]);
+
+  // Quick-tap extra tag suggestions (people like #Shan/#Yalçın + previously used #Trendyol/#Market/#Mesai...)
+  const suggestedExtraTags = useMemo(() => {
+    if (type === 'transfer') return [];
+    const counts = new Map<string, { label: string; score: number }>();
+
+    const bump = (raw: string, weight: number) => {
+      const clean = raw.trim();
+      if (!clean) return;
+      const key = normalizeText(clean);
+      const cur = counts.get(key);
+      if (cur) {
+        cur.score += weight;
+      } else {
+        counts.set(key, { label: clean, score: weight });
+      }
+    };
+
+    // Previously used extra tags
+    for (const tx of dataset.transactions) {
+      for (const et of tx.extraTags ?? []) {
+        bump(et, 3);
+      }
+    }
+    // Person / dual-purpose tags (e.g., Shan, Yalçın) get high priority as quick chips
+    for (const t of dataset.tags) {
+      if (t.active && t.type === 'ikisi') {
+        bump(t.name, 10);
+      }
+    }
+    // Handy everyday secondary tags
+    for (const preset of ['Alışveriş', 'Fatura', 'Market', 'Trendyol', 'Mesai']) {
+      bump(preset, 1);
+    }
+
+    const primaryNorm = normalizeText(primaryTag);
+    return [...counts.entries()]
+      .filter(([key]) => key !== primaryNorm)
+      .sort((a, b) => b[1].score - a[1].score)
+      .slice(0, 12)
+      .map(([, v]) => v.label);
+  }, [dataset.tags, dataset.transactions, primaryTag, type]);
 
   // Auto-suggest matching fixed budget when primaryTag changes (only if unique match)
   const matchingBudgetsForTag = useMemo(() => {
@@ -98,6 +160,18 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ open, draft,
     const norm = normalizeText(primaryTag);
     return monthBudgets.filter((b) => b.active && normalizeText(b.tag) === norm);
   }, [monthBudgets, primaryTag]);
+
+  // Resolve which fixed budget (if any) this expense will deduct from
+  const resolvedBudgetProgress = useMemo(() => {
+    if (type !== 'gider') return null;
+    if (budgetItemId) {
+      return budgetProgress.find((bp) => bp.item.id === budgetItemId) ?? null;
+    }
+    if (matchingBudgetsForTag.length === 1) {
+      return budgetProgress.find((bp) => bp.item.id === matchingBudgetsForTag[0].id) ?? null;
+    }
+    return null;
+  }, [type, budgetItemId, matchingBudgetsForTag, budgetProgress]);
 
   if (!open) return null;
 
@@ -308,8 +382,16 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ open, draft,
           {/* Primary Tag Picker + Inline New Tag Creator */}
           {type !== 'transfer' && (
             <div className="space-y-2.5">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-medium text-slate-400">Ana Etiket (Kategori)</label>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <label className="text-xs font-medium text-slate-400">Ana Etiket (Kategori)</label>
+                  {type === 'gider' && (
+                    <span className="text-[10px] text-slate-500 flex items-center gap-1">
+                      <span className="w-1.5 h-1.5 rounded-full bg-amber-400 inline-block" />
+                      Sabit bütçeli
+                    </span>
+                  )}
+                </div>
                 <button
                   type="button"
                   onClick={() => setShowNewTag((v) => !v)}
@@ -359,6 +441,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ open, draft,
               <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto pr-1">
                 {availableTags.map((tag) => {
                   const selected = normalizeText(primaryTag) === normalizeText(tag.name);
+                  const hasFixedBudget = type === 'gider' && activeBudgetTagSet.has(normalizeText(tag.name));
                   return (
                     <button
                       key={tag.id}
@@ -380,10 +463,40 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ open, draft,
                     >
                       <TagIcon name={tag.icon} className="w-3.5 h-3.5" style={{ color: tag.color }} />
                       {tag.name}
+                      {hasFixedBudget && (
+                        <span
+                          className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0"
+                          title="Sabit bütçe kalemine bağlı"
+                        />
+                      )}
                     </button>
                   );
                 })}
               </div>
+
+              {/* Live Budget Impact Pill */}
+              {type === 'gider' && primaryTag && (
+                <div
+                  className={`px-3 py-2 rounded-xl text-[11px] flex items-center justify-between gap-2 border ${
+                    resolvedBudgetProgress
+                      ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-200'
+                      : 'bg-slate-950/80 border-slate-800 text-slate-400'
+                  }`}
+                >
+                  {resolvedBudgetProgress ? (
+                    <>
+                      <span>
+                        Sabit bütçeden düşecek: <strong>{resolvedBudgetProgress.item.name}</strong>
+                      </span>
+                      <span className="tabular-nums font-semibold text-amber-300 shrink-0">
+                        Kalan: {formatTRY(resolvedBudgetProgress.remainingTry)}
+                      </span>
+                    </>
+                  ) : (
+                    <span>Serbest harcama — doğrudan Tahmini Kalan&apos;dan düşecek.</span>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -428,16 +541,52 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ open, draft,
             </div>
           )}
 
-          {/* Extra Tags */}
+          {/* Extra Tags (Person / Purpose / Multi-Tag Quick Chips) */}
           {type !== 'transfer' && (
-            <div>
-              <label className="block text-xs font-medium text-slate-400 mb-1.5">
-                Ek Etiketler (İsteğe bağlı)
+            <div className="space-y-2">
+              <label className="block text-xs font-medium text-slate-400">
+                Ek Etiketler / Kişi & Amaç (ör. #Shan, #Trendyol, #Market)
               </label>
-              <div className="flex gap-2 mb-2">
+
+              {/* One-tap suggestion pills */}
+              {suggestedExtraTags.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {suggestedExtraTags.map((suggestion) => {
+                    const activeExtra = extraTags.some(
+                      (et) => normalizeText(et) === normalizeText(suggestion)
+                    );
+                    return (
+                      <button
+                        key={suggestion}
+                        type="button"
+                        onClick={() => {
+                          if (activeExtra) {
+                            setExtraTags(
+                              extraTags.filter(
+                                (et) => normalizeText(et) !== normalizeText(suggestion)
+                              )
+                            );
+                          } else {
+                            setExtraTags([...extraTags, suggestion]);
+                          }
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition cursor-pointer ${
+                          activeExtra
+                            ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200'
+                            : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        #{suggestion}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="flex gap-2">
                 <input
                   type="text"
-                  placeholder="Ek etiket yazıp ekle (ör. Trendyol, Market...)"
+                  placeholder="Özel ek etiket yazıp ekle..."
                   value={extraTagInput}
                   onChange={(e) => setExtraTagInput(e.target.value)}
                   onKeyDown={(e) => {
@@ -456,17 +605,18 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ open, draft,
                   Ekle
                 </button>
               </div>
+
               {extraTags.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
+                <div className="flex flex-wrap gap-1.5 pt-0.5">
                   {extraTags.map((et) => (
                     <button
                       key={et}
                       type="button"
                       onClick={() => toggleExtraTag(et)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-rose-500/20 hover:text-rose-200 text-slate-200 text-[11px] transition cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-cyan-500/15 border border-cyan-500/35 hover:bg-rose-500/20 hover:border-rose-500/40 hover:text-rose-200 text-cyan-200 text-[11px] font-medium transition cursor-pointer"
                     >
                       #{et}
-                      <X className="w-3 h-3 text-slate-400" />
+                      <X className="w-3 h-3 opacity-75" />
                     </button>
                   ))}
                 </div>

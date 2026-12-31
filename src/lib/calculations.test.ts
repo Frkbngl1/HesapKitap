@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   computeBudgetProgress,
+  computeExtraTagSummary,
   computeMonthSummary,
   computeOvertime,
   computePlannedTry,
@@ -471,5 +472,59 @@ describe('computeRunningBalances', () => {
     expect(map.get('tx3')?.bankAfter).toBe(9500);
     expect(map.get('tx3')?.cashAfter).toBe(1500);
     expect(map.get('tx3')?.totalAfter).toBe(11000);
+  });
+});
+
+describe('computeExtraTagSummary', () => {
+  it('computes both extra-only and combined totals for person/purpose tags like #Shan', () => {
+    const txs: Transaction[] = [
+      {
+        id: '1',
+        date: '2026-12-02',
+        month: '2026-12',
+        type: 'gider',
+        wallet: 'Banka',
+        amount: 10000,
+        primaryTag: 'Shan',
+        extraTags: [],
+        note: 'Aylık',
+        createdAt: '2026-12-02T10:00:00Z',
+      },
+      {
+        id: '2',
+        date: '2026-12-05',
+        month: '2026-12',
+        type: 'gider',
+        wallet: 'Banka',
+        amount: 2000,
+        primaryTag: 'Alışveriş',
+        extraTags: ['Shan', 'Market'],
+        note: 'Shan alışveriş',
+        createdAt: '2026-12-05T10:00:00Z',
+      },
+      {
+        id: '3',
+        date: '2026-12-06',
+        month: '2026-12',
+        type: 'gider',
+        wallet: 'Banka',
+        amount: 600,
+        primaryTag: 'Fatura',
+        extraTags: ['Shan'],
+        note: 'Shan fatura',
+        createdAt: '2026-12-06T10:00:00Z',
+      },
+    ];
+
+    const summary = computeExtraTagSummary(txs);
+    const shan = summary.find((s) => s.tagName === 'Shan');
+    expect(shan?.extraOnlyAmount).toBe(2600);
+    expect(shan?.extraOnlyCount).toBe(2);
+    expect(shan?.combinedAmount).toBe(12600);
+    expect(shan?.combinedCount).toBe(3);
+
+    const market = summary.find((s) => s.tagName === 'Market');
+    expect(market?.extraOnlyAmount).toBe(2000);
+    expect(market?.combinedAmount).toBe(2000);
   });
 });

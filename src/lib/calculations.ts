@@ -432,6 +432,68 @@ export function computeTagBreakdown(
     });
 }
 
+export interface ExtraTagSummaryItem {
+  tagName: string;
+  extraOnlyAmount: number;
+  extraOnlyCount: number;
+  combinedAmount: number; // includes transactions where this name is primaryTag OR in extraTags
+  combinedCount: number;
+}
+
+/**
+ * Aggregates expense totals for every extra tag (#Shan, #Trendyol, #Market, etc.)
+ * and also computes combined totals when a person/topic appears as both primary & extra tag.
+ */
+export function computeExtraTagSummary(monthTransactions: Transaction[]): ExtraTagSummaryItem[] {
+  const expenses = monthTransactions.filter((t) => t.type === 'gider');
+  const map = new Map<
+    string,
+    { displayName: string; extraOnlyAmount: number; extraOnlyCount: number }
+  >();
+
+  for (const tx of expenses) {
+    for (const raw of tx.extraTags ?? []) {
+      const clean = raw.trim();
+      if (!clean) continue;
+      const key = normalizeText(clean);
+      const cur = map.get(key);
+      if (cur) {
+        cur.extraOnlyAmount = round2(cur.extraOnlyAmount + tx.amount);
+        cur.extraOnlyCount += 1;
+      } else {
+        map.set(key, {
+          displayName: clean,
+          extraOnlyAmount: round2(tx.amount),
+          extraOnlyCount: 1,
+        });
+      }
+    }
+  }
+
+  const results: ExtraTagSummaryItem[] = [];
+  for (const [key, entry] of map.entries()) {
+    let combinedAmount = 0;
+    let combinedCount = 0;
+    for (const tx of expenses) {
+      const matchesPrimary = normalizeText(tx.primaryTag) === key;
+      const matchesExtra = (tx.extraTags ?? []).some((et) => normalizeText(et) === key);
+      if (matchesPrimary || matchesExtra) {
+        combinedAmount = round2(combinedAmount + tx.amount);
+        combinedCount += 1;
+      }
+    }
+    results.push({
+      tagName: entry.displayName,
+      extraOnlyAmount: entry.extraOnlyAmount,
+      extraOnlyCount: entry.extraOnlyCount,
+      combinedAmount,
+      combinedCount,
+    });
+  }
+
+  return results.sort((a, b) => b.combinedAmount - a.combinedAmount);
+}
+
 export interface RunningBalanceSnapshot {
   bankAfter: number;
   cashAfter: number;

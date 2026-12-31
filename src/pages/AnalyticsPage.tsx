@@ -13,17 +13,26 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { Hash, X } from 'lucide-react';
 import { useFinance } from '../store/FinanceContext';
 import {
   computeDailyTrend,
+  computeExtraTagSummary,
   computeMultiMonthComparison,
   computeTagBreakdown,
   formatCompactTRY,
+  formatDateTurkish,
   formatTRY,
+  normalizeText,
 } from '../lib/calculations';
 import { TagIcon } from '../components/TagIcon';
+import type { TransactionDraft } from '../components/TransactionModal';
 
-export const AnalyticsPage: React.FC = () => {
+interface AnalyticsPageProps {
+  onOpenTransaction: (draft: TransactionDraft) => void;
+}
+
+export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({ onOpenTransaction }) => {
   const {
     dataset,
     monthConfig,
@@ -34,10 +43,17 @@ export const AnalyticsPage: React.FC = () => {
   } = useFinance();
 
   const [breakdownType, setBreakdownType] = useState<'gider' | 'gelir'>('gider');
+  const [selectedPrimaryTag, setSelectedPrimaryTag] = useState<string | null>(null);
+  const [selectedExtraTag, setSelectedExtraTag] = useState<string | null>(null);
 
   const tagBreakdown = useMemo(
     () => computeTagBreakdown(monthTransactions, dataset.tags, breakdownType),
     [monthTransactions, dataset.tags, breakdownType]
+  );
+
+  const extraTagSummary = useMemo(
+    () => computeExtraTagSummary(monthTransactions),
+    [monthTransactions]
   );
 
   const dailyTrend = useMemo(
@@ -56,18 +72,37 @@ export const AnalyticsPage: React.FC = () => {
     [dataset.months, dataset.transactions]
   );
 
+  const drilldownPrimaryTxs = useMemo(() => {
+    if (!selectedPrimaryTag) return [];
+    const key = normalizeText(selectedPrimaryTag);
+    return monthTransactions.filter(
+      (t) => t.type === breakdownType && normalizeText(t.primaryTag) === key
+    );
+  }, [monthTransactions, selectedPrimaryTag, breakdownType]);
+
+  const drilldownExtraTxs = useMemo(() => {
+    if (!selectedExtraTag) return [];
+    const key = normalizeText(selectedExtraTag);
+    return monthTransactions.filter(
+      (t) =>
+        t.type === 'gider' &&
+        (normalizeText(t.primaryTag) === key ||
+          (t.extraTags ?? []).some((et) => normalizeText(et) === key))
+    );
+  }, [monthTransactions, selectedExtraTag]);
+
   const overBudgets = budgetProgress.filter((b) => b.overBudgetTry > 0);
   const totalBreakdown = tagBreakdown.reduce((s, i) => s + i.amount, 0);
 
   return (
     <div className="space-y-4">
-      {/* 1. CATEGORY / TAG DONUT CHART */}
+      {/* 1. CATEGORY / TAG DONUT CHART WITH TAP-TO-DRILLDOWN */}
       <section className="rounded-3xl p-4 sm:p-5 bg-slate-900/90 border border-slate-800 space-y-4">
         <div className="flex items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-bold text-white">Etiket Dağılımı</h2>
             <p className="text-[11px] text-slate-400">
-              Toplam: {formatTRY(totalBreakdown, privacyMode)}
+              Toplam: {formatTRY(totalBreakdown, privacyMode)} • Detay için etikete dokunun
             </p>
           </div>
           <div className="flex p-1 bg-slate-950 rounded-xl border border-slate-800">
@@ -75,7 +110,10 @@ export const AnalyticsPage: React.FC = () => {
               <button
                 key={t}
                 type="button"
-                onClick={() => setBreakdownType(t)}
+                onClick={() => {
+                  setBreakdownType(t);
+                  setSelectedPrimaryTag(null);
+                }}
                 className={`px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
                   breakdownType === t
                     ? t === 'gider'
@@ -129,38 +167,188 @@ export const AnalyticsPage: React.FC = () => {
             </div>
 
             <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
-              {tagBreakdown.map((item) => (
-                <div
-                  key={item.tagName}
-                  className="flex items-center justify-between gap-2 text-xs px-2.5 py-2 rounded-xl bg-slate-950/60"
+              {tagBreakdown.map((item) => {
+                const isSelected = selectedPrimaryTag === item.tagName;
+                return (
+                  <button
+                    key={item.tagName}
+                    type="button"
+                    onClick={() =>
+                      setSelectedPrimaryTag(isSelected ? null : item.tagName)
+                    }
+                    className={`w-full flex items-center justify-between gap-2 text-xs px-2.5 py-2 rounded-xl border transition cursor-pointer ${
+                      isSelected
+                        ? 'bg-emerald-500/15 border-emerald-500/40'
+                        : 'bg-slate-950/60 border-transparent hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: item.color }}
+                      />
+                      <TagIcon
+                        name={item.icon}
+                        className="w-3.5 h-3.5 shrink-0"
+                        style={{ color: item.color }}
+                      />
+                      <span className="text-slate-200 font-medium truncate">{item.tagName}</span>
+                      <span className="text-[10px] text-slate-500">({item.count})</span>
+                    </div>
+                    <div className="text-right shrink-0 tabular-nums">
+                      <span className="font-bold text-slate-100 block">
+                        {formatTRY(item.amount, privacyMode)}
+                      </span>
+                      <span className="text-[10px] text-slate-400">%{item.percent}</span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Drilldown list for selected Primary Tag */}
+        {selectedPrimaryTag && drilldownPrimaryTxs.length > 0 && (
+          <div className="pt-3 border-t border-slate-800 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-emerald-300">
+                {selectedPrimaryTag} — {drilldownPrimaryTxs.length} işlem
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedPrimaryTag(null)}
+                className="p-1 text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+              {drilldownPrimaryTxs.map((tx) => (
+                <button
+                  key={tx.id}
+                  type="button"
+                  onClick={() => onOpenTransaction({ editing: tx })}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950/75 hover:bg-slate-800/60 flex items-center justify-between gap-2 text-left text-xs transition cursor-pointer"
                 >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span
-                      className="w-2.5 h-2.5 rounded-full shrink-0"
-                      style={{ backgroundColor: item.color }}
-                    />
-                    <TagIcon
-                      name={item.icon}
-                      className="w-3.5 h-3.5 shrink-0"
-                      style={{ color: item.color }}
-                    />
-                    <span className="text-slate-200 font-medium truncate">{item.tagName}</span>
-                    <span className="text-[10px] text-slate-500">({item.count})</span>
-                  </div>
-                  <div className="text-right shrink-0 tabular-nums">
-                    <span className="font-bold text-slate-100 block">
-                      {formatTRY(item.amount, privacyMode)}
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-slate-200 font-medium truncate">
+                        {tx.note || tx.primaryTag}
+                      </span>
+                      {(tx.extraTags ?? []).map((et) => (
+                        <span
+                          key={et}
+                          className="text-[10px] px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300"
+                        >
+                          #{et}
+                        </span>
+                      ))}
+                    </div>
+                    <span className="text-[10px] text-slate-500">
+                      {formatDateTurkish(tx.date)} • {tx.wallet}
                     </span>
-                    <span className="text-[10px] text-slate-400">%{item.percent}</span>
                   </div>
-                </div>
+                  <span className="font-bold text-slate-100 tabular-nums shrink-0">
+                    {formatTRY(tx.amount, privacyMode)}
+                  </span>
+                </button>
               ))}
             </div>
           </div>
         )}
       </section>
 
-      {/* 2. DAILY BALANCE vs ESTIMATED REMAINING TREND */}
+      {/* 2. EXTRA TAGS / PEOPLE SUMMARY (#Shan, #Trendyol, #Market...) */}
+      {extraTagSummary.length > 0 && (
+        <section className="rounded-3xl p-4 sm:p-5 bg-slate-900/90 border border-slate-800 space-y-3">
+          <div className="flex items-center gap-2">
+            <Hash className="w-4 h-4 text-cyan-400" />
+            <div>
+              <h2 className="text-sm font-bold text-white">Ek Etiketler & Kişi Özeti</h2>
+              <p className="text-[11px] text-slate-400">
+                Örn. #Shan, #Trendyol, #Market gibi ek etiketlerle işaretlenen gider toplamları
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {extraTagSummary.map((item) => {
+              const isSelected = selectedExtraTag === item.tagName;
+              const hasPrimaryToo = item.combinedAmount > item.extraOnlyAmount;
+              return (
+                <button
+                  key={item.tagName}
+                  type="button"
+                  onClick={() => setSelectedExtraTag(isSelected ? null : item.tagName)}
+                  className={`px-3 py-2 rounded-2xl border text-left transition cursor-pointer ${
+                    isSelected
+                      ? 'bg-cyan-500/20 border-cyan-400/50'
+                      : 'bg-slate-950/80 border-slate-800 hover:border-slate-700'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-xs font-bold text-cyan-300">#{item.tagName}</span>
+                    <span className="text-[10px] text-slate-500">({item.combinedCount})</span>
+                  </div>
+                  <div className="text-xs font-bold text-white tabular-nums mt-0.5">
+                    {formatTRY(item.combinedAmount, privacyMode)}
+                  </div>
+                  {hasPrimaryToo && (
+                    <span className="text-[10px] text-slate-400 block tabular-nums">
+                      Ek etiket: {formatTRY(item.extraOnlyAmount, privacyMode)}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {selectedExtraTag && drilldownExtraTxs.length > 0 && (
+            <div className="pt-3 border-t border-slate-800 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-cyan-300">
+                  #{selectedExtraTag} içeren tüm giderler ({drilldownExtraTxs.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedExtraTag(null)}
+                  className="p-1 text-slate-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+                {drilldownExtraTxs.map((tx) => (
+                  <button
+                    key={tx.id}
+                    type="button"
+                    onClick={() => onOpenTransaction({ editing: tx })}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950/75 hover:bg-slate-800/60 flex items-center justify-between gap-2 text-left text-xs transition cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-slate-200 font-semibold">{tx.primaryTag}</span>
+                        {tx.note && (
+                          <span className="text-slate-400 truncate">• {tx.note}</span>
+                        )}
+                      </div>
+                      <span className="text-[10px] text-slate-500">
+                        {formatDateTurkish(tx.date)} • {tx.wallet}
+                      </span>
+                    </div>
+                    <span className="font-bold text-slate-100 tabular-nums shrink-0">
+                      {formatTRY(tx.amount, privacyMode)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* 3. DAILY BALANCE vs ESTIMATED REMAINING TREND */}
       <section className="rounded-3xl p-4 sm:p-5 bg-slate-900/90 border border-slate-800 space-y-3">
         <div>
           <h2 className="text-sm font-bold text-white">Ay İçi Bakiye & Tahmini Kalan Gidişatı</h2>
@@ -221,7 +409,7 @@ export const AnalyticsPage: React.FC = () => {
         </div>
       </section>
 
-      {/* 3. MULTI-MONTH INCOME VS EXPENSE */}
+      {/* 4. MULTI-MONTH INCOME VS EXPENSE */}
       <section className="rounded-3xl p-4 sm:p-5 bg-slate-900/90 border border-slate-800 space-y-3">
         <div>
           <h2 className="text-sm font-bold text-white">Aylık Gelir & Gider Karşılaştırması</h2>
@@ -257,7 +445,7 @@ export const AnalyticsPage: React.FC = () => {
         </div>
       </section>
 
-      {/* 4. BUDGET OVERRUN ALERTS */}
+      {/* 5. BUDGET OVERRUN ALERTS */}
       {overBudgets.length > 0 && (
         <section className="rounded-3xl p-4 bg-rose-950/30 border border-rose-500/30 space-y-2.5">
           <h3 className="text-xs font-bold uppercase tracking-wider text-rose-300">

@@ -36,7 +36,9 @@ const AppShell: React.FC = () => {
       {activeTab === 'budgets' && (
         <BudgetsPage onOpenTransaction={openTransactionModal} />
       )}
-      {activeTab === 'analytics' && <AnalyticsPage />}
+      {activeTab === 'analytics' && (
+        <AnalyticsPage onOpenTransaction={openTransactionModal} />
+      )}
       {activeTab === 'settings' && (
         <SettingsPage onOpenTransaction={openTransactionModal} />
       )}

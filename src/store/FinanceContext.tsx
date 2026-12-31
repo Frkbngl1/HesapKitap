@@ -565,25 +565,80 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return existingByName;
       }
 
+      const previousTag = input.id ? dataset.tags.find((t) => t.id === input.id) : undefined;
+      const renamed =
+        previousTag && normalizeText(previousTag.name) !== normalizeText(trimmedName);
+
       const tag: Tag = {
         ...input,
         name: trimmedName,
         id: input.id ?? generateId('tag'),
       };
 
+      const changedTxs: Transaction[] = [];
+      const changedBudgets: BudgetItem[] = [];
+
+      if (renamed && previousTag) {
+        const oldNorm = normalizeText(previousTag.name);
+        for (const tx of dataset.transactions) {
+          const primaryMatches = normalizeText(tx.primaryTag) === oldNorm;
+          const extraMatches = (tx.extraTags ?? []).some((et) => normalizeText(et) === oldNorm);
+          if (primaryMatches || extraMatches) {
+            changedTxs.push({
+              ...tx,
+              primaryTag: primaryMatches ? trimmedName : tx.primaryTag,
+              extraTags: (tx.extraTags ?? []).map((et) =>
+                normalizeText(et) === oldNorm ? trimmedName : et
+              ),
+            });
+          }
+        }
+        for (const b of dataset.budgets) {
+          if (normalizeText(b.tag) === oldNorm) {
+            changedBudgets.push({ ...b, tag: trimmedName });
+          }
+        }
+      }
+
+      const changedTxMap = new Map(changedTxs.map((t) => [t.id, t]));
+      const changedBudgetMap = new Map(changedBudgets.map((b) => [b.id, b]));
+
       setDataset((prev) => {
         const exists = prev.tags.some((t) => t.id === tag.id);
         const tags = exists
           ? prev.tags.map((t) => (t.id === tag.id ? tag : t))
           : [...prev.tags, tag];
-        return { ...prev, tags };
+        const transactions =
+          changedTxMap.size > 0
+            ? prev.transactions.map((t) => changedTxMap.get(t.id) ?? t)
+            : prev.transactions;
+        const budgets =
+          changedBudgetMap.size > 0
+            ? prev.budgets.map((b) => changedBudgetMap.get(b.id) ?? b)
+            : prev.budgets;
+        return { ...prev, tags, transactions, budgets };
       });
 
-      showToast(input.id ? 'Etiket güncellendi.' : `"${tag.name}" etiketi eklendi.`);
-      await syncWrite(() => sheetsApi.saveTag(connection, tag));
+      showToast(
+        renamed
+          ? `"${previousTag!.name}" → "${tag.name}" güncellendi (${changedTxs.length} işlem taşındı).`
+          : input.id
+            ? 'Etiket güncellendi.'
+            : `"${tag.name}" etiketi eklendi.`
+      );
+
+      await syncWrite(async () => {
+        await sheetsApi.saveTag(connection, tag);
+        for (const tx of changedTxs) {
+          await sheetsApi.saveTransaction(connection, tx);
+        }
+        for (const b of changedBudgets) {
+          await sheetsApi.saveBudgetItem(connection, b);
+        }
+      });
       return tag;
     },
-    [connection, dataset.tags, showToast, syncWrite]
+    [connection, dataset.budgets, dataset.tags, dataset.transactions, showToast, syncWrite]
   );
 
   const deleteTag = useCallback(
