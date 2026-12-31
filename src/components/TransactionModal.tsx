@@ -105,6 +105,11 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ open, draft,
   const canSubmit = !isNaN(parsedAmount) && parsedAmount > 0 && (type === 'transfer' || primaryTag.trim().length > 0);
 
   const handleSelectPrimaryTag = (tagName: string) => {
+    if (normalizeText(primaryTag) === normalizeText(tagName)) {
+      setPrimaryTag('');
+      setBudgetItemId('');
+      return;
+    }
     setPrimaryTag(tagName);
     const norm = normalizeText(tagName);
     const matches = monthBudgets.filter((b) => b.active && normalizeText(b.tag) === norm);
@@ -440,19 +445,15 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ open, draft,
               {extraTags.length > 0 && (
                 <div className="flex flex-wrap gap-1.5">
                   {extraTags.map((et) => (
-                    <span
+                    <button
                       key={et}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 text-slate-200 text-[11px]"
+                      type="button"
+                      onClick={() => toggleExtraTag(et)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-rose-500/20 hover:text-rose-200 text-slate-200 text-[11px] transition cursor-pointer"
                     >
                       #{et}
-                      <button
-                        type="button"
-                        onClick={() => toggleExtraTag(et)}
-                        className="text-slate-400 hover:text-rose-400 cursor-pointer"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </span>
+                      <X className="w-3 h-3 text-slate-400" />
+                    </button>
                   ))}
                 </div>
               )}

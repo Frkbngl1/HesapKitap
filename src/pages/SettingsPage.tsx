@@ -436,35 +436,48 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onOpenTransaction })
         </form>
 
         <div className="flex flex-wrap gap-2">
-          {dataset.tags.map((t) => (
-            <div
-              key={t.id}
-              className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-xs"
-            >
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingTag(t);
-                  setTagName(t.name);
-                  setTagScope(t.type);
-                  setTagColor(t.color);
-                  setTagIcon(t.icon);
-                }}
-                className="inline-flex items-center gap-1.5 text-slate-200 hover:text-white cursor-pointer"
+          {dataset.tags.map((t) => {
+            const isEditingThis = editingTag?.id === t.id;
+            return (
+              <div
+                key={t.id}
+                className={`inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1.5 rounded-xl border text-xs transition ${
+                  isEditingThis
+                    ? 'bg-emerald-500/15 border-emerald-500/40'
+                    : 'bg-slate-950 border-slate-800'
+                }`}
               >
-                <TagIcon name={t.icon} className="w-3.5 h-3.5" style={{ color: t.color }} />
-                <span>{t.name}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => void deleteTag(t.id)}
-                className="p-1 text-slate-500 hover:text-rose-400 cursor-pointer"
-                aria-label={`${t.name} etiketini sil`}
-              >
-                <Trash2 className="w-3 h-3" />
-              </button>
-            </div>
-          ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isEditingThis) {
+                      setEditingTag(null);
+                      setTagName('');
+                      setTagScope('gider');
+                      return;
+                    }
+                    setEditingTag(t);
+                    setTagName(t.name);
+                    setTagScope(t.type);
+                    setTagColor(t.color);
+                    setTagIcon(t.icon);
+                  }}
+                  className="inline-flex items-center gap-1.5 text-slate-200 hover:text-white cursor-pointer"
+                >
+                  <TagIcon name={t.icon} className="w-3.5 h-3.5" style={{ color: t.color }} />
+                  <span>{t.name}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void deleteTag(t.id)}
+                  className="p-1 text-slate-500 hover:text-rose-400 cursor-pointer"
+                  aria-label={`${t.name} etiketini sil`}
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
+              </div>
+            );
+          })}
         </div>
       </section>
 
