@@ -21,11 +21,13 @@ export const BudgetsPage: React.FC<BudgetsPageProps> = ({ onOpenTransaction }) =
     dataset,
     selectedMonth,
     monthBudgets,
+    inheritedBudgetsFromMonth,
     monthSummary,
     budgetProgress,
     privacyMode,
     saveBudgetItem,
     startNextMonthFromCurrent,
+    materializeCurrentMonthBudgets,
   } = useFinance();
 
   const inactiveBudgets = monthBudgets.filter((b) => !b.active);
@@ -56,6 +58,24 @@ export const BudgetsPage: React.FC<BudgetsPageProps> = ({ onOpenTransaction }) =
 
   return (
     <div className="space-y-4">
+      {/* Inherited Recurring Budgets Banner (Future Months) */}
+      {inheritedBudgetsFromMonth && (
+        <section className="rounded-2xl p-3.5 bg-indigo-500/10 border border-indigo-400/30 space-y-2.5">
+          <p className="text-xs text-indigo-100 leading-relaxed">
+            <strong className="text-indigo-200">{formatMonthLabel(inheritedBudgetsFromMonth)}</strong>{' '}
+            ayındaki sabit giderleriniz bu aya otomatik yansıtıldı. Herhangi bir işlem veya değişiklik
+            yaptığınızda bu ay için bağımsız kaydedilir.
+          </p>
+          <button
+            type="button"
+            onClick={() => void materializeCurrentMonthBudgets(true)}
+            className="w-full py-2 px-3 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-bold transition cursor-pointer"
+          >
+            {formatMonthLabel(inheritedBudgetsFromMonth)} Kalan Bakiyesini Devret ve Ayı Kaydet
+          </button>
+        </section>
+      )}
+
       {/* Top Summary Banner */}
       <section className="rounded-3xl p-5 bg-gradient-to-br from-slate-900 via-slate-900 to-indigo-950/60 border border-slate-800 space-y-4">
         <div className="flex items-start justify-between gap-2">

@@ -6,6 +6,7 @@ import {
   computePlannedTry,
   computeTagBreakdown,
   parseMoneyInput,
+  resolveBudgetsForMonth,
 } from './calculations';
 import type { BudgetItem, MonthConfig, Tag, Transaction } from '../types/finance';
 
@@ -286,5 +287,26 @@ describe('parseMoneyInput', () => {
     expect(parseMoneyInput('239,99')).toBe(239.99);
     expect(parseMoneyInput('239.99')).toBe(239.99);
     expect(parseMoneyInput('16000')).toBe(16000);
+  });
+});
+
+describe('resolveBudgetsForMonth', () => {
+  const decBudgets: BudgetItem[] = [
+    { id: 'b1', month: '2026-12', name: 'Kira', tag: 'Kira', currency: 'TRY', unitAmount: 13000, active: true, order: 1 },
+    { id: 'b2', month: '2026-12', name: 'Eski', tag: 'Eski', currency: 'TRY', unitAmount: 500, active: false, order: 2 },
+  ];
+
+  it('automatically projects active fixed expenses to future months', () => {
+    const res = resolveBudgetsForMonth(decBudgets, '2027-01');
+    expect(res.inheritedFromMonth).toBe('2026-12');
+    expect(res.items).toHaveLength(1);
+    expect(res.items[0].name).toBe('Kira');
+    expect(res.items[0].month).toBe('2027-01');
+  });
+
+  it('uses explicit rows when month already has budgets', () => {
+    const res = resolveBudgetsForMonth(decBudgets, '2026-12');
+    expect(res.inheritedFromMonth).toBeNull();
+    expect(res.items).toHaveLength(2);
   });
 });

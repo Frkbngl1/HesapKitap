@@ -52,6 +52,51 @@ export function computePlannedTry(item: BudgetItem, cnyTryRate: number): number 
   return round2(item.unitAmount);
 }
 
+/**
+ * Resolves fixed budgets for a given month.
+ * If the target month has no explicit rows yet, automatically projects active
+ * fixed expenses from the most recent earlier month so recurring expenses
+ * appear every month seamlessly.
+ */
+export function resolveBudgetsForMonth(
+  allBudgets: BudgetItem[],
+  targetMonth: string
+): { items: BudgetItem[]; inheritedFromMonth: string | null } {
+  const explicit = allBudgets
+    .filter((b) => b.month === targetMonth)
+    .sort((a, b) => a.order - b.order);
+
+  if (explicit.length > 0) {
+    return { items: explicit, inheritedFromMonth: null };
+  }
+
+  const earlierMonths = [
+    ...new Set(
+      allBudgets
+        .filter((b) => b.active && b.month < targetMonth)
+        .map((b) => b.month)
+    ),
+  ].sort();
+
+  const sourceMonth = earlierMonths[earlierMonths.length - 1];
+  if (!sourceMonth) {
+    return { items: [], inheritedFromMonth: null };
+  }
+
+  const sourceItems = allBudgets
+    .filter((b) => b.month === sourceMonth && b.active)
+    .sort((a, b) => a.order - b.order);
+
+  const projected: BudgetItem[] = sourceItems.map((b, idx) => ({
+    ...b,
+    id: `bud_${targetMonth}_${idx + 1}`,
+    month: targetMonth,
+    order: idx + 1,
+  }));
+
+  return { items: projected, inheritedFromMonth: sourceMonth };
+}
+
 export function computeBudgetProgress(
   budgets: BudgetItem[],
   monthTransactions: Transaction[],
