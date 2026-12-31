@@ -11,6 +11,7 @@ import type {
   Transaction,
 } from '../types/finance';
 import {
+  compareTransactionsAsc,
   computeBudgetProgress,
   computeMonthSummary,
   generateId,
@@ -221,7 +222,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     () =>
       dataset.transactions
         .filter((t) => t.month === selectedMonth)
-        .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt)),
+        .sort((a, b) => compareTransactionsAsc(b, a)),
     [dataset.transactions, selectedMonth]
   );
 

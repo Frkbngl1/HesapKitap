@@ -414,15 +414,28 @@ export interface RunningBalanceSnapshot {
 }
 
 /**
+ * Consistent chronological comparator (ascending) across UI and balance calculations.
+ * Handles imported rows that share the same date/createdAt using numeric row suffix (_r66 < _r67).
+ */
+export function compareTransactionsAsc(a: Transaction, b: Transaction): number {
+  const byDate = a.date.localeCompare(b.date);
+  if (byDate !== 0) return byDate;
+  const byCreated = a.createdAt.localeCompare(b.createdAt);
+  if (byCreated !== 0) return byCreated;
+  const rowA = Number((a.id.match(/_r(\d+)$/) ?? [])[1] ?? 0);
+  const rowB = Number((b.id.match(/_r(\d+)$/) ?? [])[1] ?? 0);
+  if (rowA !== rowB) return rowA - rowB;
+  return a.id.localeCompare(b.id);
+}
+
+/**
  * Computes the running balance right after each transaction in chronological order.
  */
 export function computeRunningBalances(
   monthConfig: MonthConfig,
   monthTransactions: Transaction[]
 ): Map<string, RunningBalanceSnapshot> {
-  const sortedAsc = [...monthTransactions].sort(
-    (a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt)
-  );
+  const sortedAsc = [...monthTransactions].sort(compareTransactionsAsc);
 
   let bank = monthConfig.bankOpeningBalance;
   let cash = monthConfig.cashOpeningBalance;
