@@ -406,6 +406,59 @@ export function computeTagBreakdown(
     });
 }
 
+export interface RunningBalanceSnapshot {
+  bankAfter: number;
+  cashAfter: number;
+  totalAfter: number;
+  walletAfter: number;
+}
+
+/**
+ * Computes the running balance right after each transaction in chronological order.
+ */
+export function computeRunningBalances(
+  monthConfig: MonthConfig,
+  monthTransactions: Transaction[]
+): Map<string, RunningBalanceSnapshot> {
+  const sortedAsc = [...monthTransactions].sort(
+    (a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt)
+  );
+
+  let bank = monthConfig.bankOpeningBalance;
+  let cash = monthConfig.cashOpeningBalance;
+  const map = new Map<string, RunningBalanceSnapshot>();
+
+  for (const tx of sortedAsc) {
+    if (tx.type === 'gider') {
+      if (tx.wallet === 'Banka') bank -= tx.amount;
+      else cash -= tx.amount;
+    } else if (tx.type === 'gelir') {
+      if (tx.wallet === 'Banka') bank += tx.amount;
+      else cash += tx.amount;
+    } else if (tx.type === 'transfer') {
+      const target = tx.targetWallet ?? (tx.wallet === 'Banka' ? 'Nakit' : 'Banka');
+      if (target !== tx.wallet) {
+        if (tx.wallet === 'Banka') {
+          bank -= tx.amount;
+          cash += tx.amount;
+        } else {
+          cash -= tx.amount;
+          bank += tx.amount;
+        }
+      }
+    }
+
+    const bankAfter = round2(bank);
+    const cashAfter = round2(cash);
+    const totalAfter = round2(bankAfter + cashAfter);
+    const walletAfter = tx.wallet === 'Banka' ? bankAfter : cashAfter;
+
+    map.set(tx.id, { bankAfter, cashAfter, totalAfter, walletAfter });
+  }
+
+  return map;
+}
+
 export function computeDailyTrend(
   monthConfig: MonthConfig,
   monthTransactions: Transaction[],

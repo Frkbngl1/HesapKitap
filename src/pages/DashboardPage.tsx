@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   ArrowDownLeft,
   ArrowLeftRight,
@@ -11,7 +11,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { useFinance } from '../store/FinanceContext';
-import { formatDateTurkish, formatTRY, normalizeText } from '../lib/calculations';
+import { computeRunningBalances, formatDateTurkish, formatTRY, normalizeText } from '../lib/calculations';
 import { TagIcon } from '../components/TagIcon';
 import type { TransactionDraft } from '../components/TransactionModal';
 import type { AppTab } from '../components/Layout';
@@ -27,12 +27,18 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 }) => {
   const {
     dataset,
+    monthConfig,
     monthSummary,
     budgetProgress,
     monthTransactions,
     privacyMode,
     connection,
   } = useFinance();
+
+  const runningBalances = useMemo(
+    () => computeRunningBalances(monthConfig, monthTransactions),
+    [monthConfig, monthTransactions]
+  );
 
   const tagByName = new Map(dataset.tags.map((t) => [normalizeText(t.name), t]));
   const unpaidBudgets = budgetProgress.filter((b) => b.remainingTry > 0);
@@ -358,18 +364,25 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                     </div>
                   </div>
 
-                  <span
-                    className={`text-sm font-bold tabular-nums shrink-0 ${
-                      isTransfer
-                        ? 'text-cyan-300'
-                        : isIncome
-                          ? 'text-emerald-400'
-                          : 'text-slate-100'
-                    }`}
-                  >
-                    {isTransfer ? '' : isIncome ? '+' : '−'}
-                    {formatTRY(tx.amount, privacyMode)}
-                  </span>
+                  <div className="text-right shrink-0">
+                    <span
+                      className={`text-sm font-bold tabular-nums block ${
+                        isTransfer
+                          ? 'text-cyan-300'
+                          : isIncome
+                            ? 'text-emerald-400'
+                            : 'text-slate-100'
+                      }`}
+                    >
+                      {isTransfer ? '' : isIncome ? '+' : '−'}
+                      {formatTRY(tx.amount, privacyMode)}
+                    </span>
+                    {runningBalances.get(tx.id) && (
+                      <span className="text-[11px] text-slate-400 tabular-nums block mt-0.5">
+                        Kalan: {formatTRY(runningBalances.get(tx.id)!.totalAfter, privacyMode)}
+                      </span>
+                    )}
+                  </div>
                 </button>
               );
             })}

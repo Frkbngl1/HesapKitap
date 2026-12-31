@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { ArrowLeftRight, Filter, Search, X } from 'lucide-react';
 import { useFinance } from '../store/FinanceContext';
 import type { Transaction, TransactionType, WalletType } from '../types/finance';
-import { formatDateTurkish, formatTRY, normalizeText } from '../lib/calculations';
+import { computeRunningBalances, formatDateTurkish, formatTRY, normalizeText } from '../lib/calculations';
 import { TagIcon } from '../components/TagIcon';
 import type { TransactionDraft } from '../components/TransactionModal';
 
@@ -11,12 +11,17 @@ interface TransactionsPageProps {
 }
 
 export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onOpenTransaction }) => {
-  const { dataset, monthTransactions, privacyMode } = useFinance();
+  const { dataset, monthConfig, monthTransactions, privacyMode } = useFinance();
 
   const [query, setQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | TransactionType>('all');
   const [walletFilter, setWalletFilter] = useState<'all' | WalletType>('all');
   const [tagFilter, setTagFilter] = useState<string>('all');
+
+  const runningBalances = useMemo(
+    () => computeRunningBalances(monthConfig, monthTransactions),
+    [monthConfig, monthTransactions]
+  );
 
   const tagByName = useMemo(
     () => new Map(dataset.tags.map((t) => [normalizeText(t.name), t])),
@@ -297,18 +302,35 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onOpenTransa
                           </div>
                         </div>
 
-                        <span
-                          className={`text-sm font-bold tabular-nums shrink-0 ${
-                            isTransfer
-                              ? 'text-cyan-300'
-                              : isIncome
-                                ? 'text-emerald-400'
-                                : 'text-slate-100'
-                          }`}
-                        >
-                          {isTransfer ? '' : isIncome ? '+' : '−'}
-                          {formatTRY(tx.amount, privacyMode)}
-                        </span>
+                        <div className="text-right shrink-0">
+                          <span
+                            className={`text-sm font-bold tabular-nums block ${
+                              isTransfer
+                                ? 'text-cyan-300'
+                                : isIncome
+                                  ? 'text-emerald-400'
+                                  : 'text-slate-100'
+                            }`}
+                          >
+                            {isTransfer ? '' : isIncome ? '+' : '−'}
+                            {formatTRY(tx.amount, privacyMode)}
+                          </span>
+                          {(() => {
+                            const snap = runningBalances.get(tx.id);
+                            if (!snap) return null;
+                            const val =
+                              walletFilter === 'Banka'
+                                ? snap.bankAfter
+                                : walletFilter === 'Nakit'
+                                  ? snap.cashAfter
+                                  : snap.totalAfter;
+                            return (
+                              <span className="text-[11px] text-slate-400 tabular-nums block mt-0.5">
+                                Kalan: {formatTRY(val, privacyMode)}
+                              </span>
+                            );
+                          })()}
+                        </div>
                       </button>
                     );
                   })}

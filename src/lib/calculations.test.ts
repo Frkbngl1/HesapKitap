@@ -4,6 +4,7 @@ import {
   computeMonthSummary,
   computeOvertime,
   computePlannedTry,
+  computeRunningBalances,
   computeTagBreakdown,
   parseMoneyInput,
   propagateBudgetDeleteToFutureMonths,
@@ -364,5 +365,69 @@ describe('forward-only budget propagation', () => {
     expect(deletedIds).toEqual(['b_dec_kira', 'b_jan_kira', 'b_feb_kira']);
     expect(nextBudgets).toHaveLength(1);
     expect(nextBudgets[0].month).toBe('2026-11');
+  });
+});
+
+describe('computeRunningBalances', () => {
+  it('calculates chronological running balance after each transaction accurately', () => {
+    const mc: MonthConfig = {
+      month: '2026-12',
+      bankOpeningBalance: 10000,
+      cashOpeningBalance: 500,
+      sundayHours: 0,
+      saturdayHours: 0,
+      holidayDays: 0,
+    };
+    const txs: Transaction[] = [
+      // intentionally unsorted
+      {
+        id: 'tx2',
+        date: '2026-12-05',
+        month: '2026-12',
+        type: 'gelir',
+        wallet: 'Banka',
+        amount: 2000,
+        primaryTag: 'Mesai',
+        extraTags: [],
+        note: '',
+        createdAt: '2026-12-05T10:00:00Z',
+      },
+      {
+        id: 'tx1',
+        date: '2026-12-02',
+        month: '2026-12',
+        type: 'gider',
+        wallet: 'Banka',
+        amount: 1500,
+        primaryTag: 'Alışveriş',
+        extraTags: [],
+        note: '',
+        createdAt: '2026-12-02T10:00:00Z',
+      },
+      {
+        id: 'tx3',
+        date: '2026-12-06',
+        month: '2026-12',
+        type: 'transfer',
+        wallet: 'Banka',
+        targetWallet: 'Nakit',
+        amount: 1000,
+        primaryTag: 'Transfer',
+        extraTags: [],
+        note: '',
+        createdAt: '2026-12-06T10:00:00Z',
+      },
+    ];
+
+    const map = computeRunningBalances(mc, txs);
+    expect(map.get('tx1')?.bankAfter).toBe(8500);
+    expect(map.get('tx1')?.totalAfter).toBe(9000);
+
+    expect(map.get('tx2')?.bankAfter).toBe(10500);
+    expect(map.get('tx2')?.totalAfter).toBe(11000);
+
+    expect(map.get('tx3')?.bankAfter).toBe(9500);
+    expect(map.get('tx3')?.cashAfter).toBe(1500);
+    expect(map.get('tx3')?.totalAfter).toBe(11000);
   });
 });
