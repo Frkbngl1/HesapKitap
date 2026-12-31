@@ -185,21 +185,47 @@ export function computeBudgetProgress(
     .filter((b) => b.active)
     .sort((a, b) => a.order - b.order);
 
+  // Count how many active budget items share each tag in this month.
+  // If multiple items share a tag (e.g. 6 bills under "Fatura"), unlinked expenses
+  // MUST NOT be deducted from all of them — only explicitly linked items (or exact name match in note).
+  const tagCounts = new Map<string, number>();
+  for (const item of activeBudgets) {
+    const nt = normalizeText(item.tag);
+    if (nt) tagCounts.set(nt, (tagCounts.get(nt) ?? 0) + 1);
+  }
+
   const expenses = monthTransactions.filter((t) => t.type === 'gider');
 
   return activeBudgets.map((item) => {
     const plannedTry = computePlannedTry(item, cnyTryRate);
     const normalizedBudgetTag = normalizeText(item.tag);
+    const isUniqueTag = normalizedBudgetTag.length > 0 && (tagCounts.get(normalizedBudgetTag) ?? 0) === 1;
+    const normalizedBudgetName = normalizeText(item.name);
 
     const spentTry = round2(
       expenses.reduce((sum, tx) => {
         const directMatch = tx.budgetItemId && tx.budgetItemId === item.id;
-        const tagMatch =
-          !tx.budgetItemId &&
-          normalizedBudgetTag.length > 0 &&
-          normalizeText(tx.primaryTag) === normalizedBudgetTag;
+        if (directMatch) return sum + tx.amount;
 
-        return directMatch || tagMatch ? sum + tx.amount : sum;
+        // Only fall back to tag matching if NO explicit budgetItemId is set on the transaction
+        if (tx.budgetItemId) return sum;
+
+        if (isUniqueTag && normalizeText(tx.primaryTag) === normalizedBudgetTag) {
+          return sum + tx.amount;
+        }
+
+        // For shared tags (e.g. "Fatura"), only match if the transaction note explicitly names this budget item
+        if (
+          !isUniqueTag &&
+          normalizedBudgetTag.length > 0 &&
+          normalizeText(tx.primaryTag) === normalizedBudgetTag &&
+          normalizedBudgetName.length >= 3 &&
+          normalizeText(tx.note).includes(normalizedBudgetName)
+        ) {
+          return sum + tx.amount;
+        }
+
+        return sum;
       }, 0)
     );
 

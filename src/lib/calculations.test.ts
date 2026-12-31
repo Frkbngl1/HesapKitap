@@ -133,6 +133,48 @@ describe('computePlannedTry & computeBudgetProgress', () => {
     expect(progress[2].remainingTry).toBe(13000);
     expect(progress[2].status).toBe('pending');
   });
+
+  it('never double-counts an unlinked shared-tag expense across multiple Fatura budgets', () => {
+    const faturaBudgets: BudgetItem[] = [
+      { id: 'b_su', month: '2026-12', name: 'Su Faturası', tag: 'Fatura', currency: 'TRY', unitAmount: 373, active: true, order: 1 },
+      { id: 'b_elk', month: '2026-12', name: 'Elektrik Faturası', tag: 'Fatura', currency: 'TRY', unitAmount: 565, active: true, order: 2 },
+      { id: 'b_turkcell', month: '2026-12', name: 'Turkcell', tag: 'Fatura', currency: 'TRY', unitAmount: 575, active: true, order: 3 },
+    ];
+    const txs: Transaction[] = [
+      {
+        id: 'tx_voda',
+        date: '2026-12-15',
+        month: '2026-12',
+        type: 'gider',
+        wallet: 'Banka',
+        amount: 568,
+        primaryTag: 'Fatura',
+        extraTags: [],
+        note: 'Vodafone',
+        createdAt: '2026-12-15T10:00:00Z',
+      },
+      {
+        id: 'tx_su',
+        date: '2026-12-16',
+        month: '2026-12',
+        type: 'gider',
+        wallet: 'Banka',
+        amount: 373,
+        primaryTag: 'Fatura',
+        extraTags: [],
+        budgetItemId: 'b_su',
+        note: 'Su Faturası',
+        createdAt: '2026-12-16T10:00:00Z',
+      },
+    ];
+    const progress = computeBudgetProgress(faturaBudgets, txs, 7.64);
+    expect(progress[0].spentTry).toBe(373); // Su paid via explicit budgetItemId
+    expect(progress[0].remainingTry).toBe(0);
+    expect(progress[1].spentTry).toBe(0); // Elektrik MUST stay unpaid (not polluted by Vodafone!)
+    expect(progress[1].remainingTry).toBe(565);
+    expect(progress[2].spentTry).toBe(0); // Turkcell stays unpaid
+    expect(progress[2].remainingTry).toBe(575);
+  });
 });
 
 describe('computeMonthSummary (Banka, Nakit, Transfer & Tahmini Kalan)', () => {

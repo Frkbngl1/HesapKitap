@@ -390,18 +390,32 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ open, draft,
           {/* Optional Fixed Budget Linking (for expenses) */}
           {type === 'gider' && monthBudgets.length > 0 && (
             <div>
-              <label className="block text-xs font-medium text-slate-400 mb-1.5">
-                Sabit Gider Kaleminden Düş (Opsiyonel)
+              <label
+                className={`block text-xs font-medium mb-1.5 ${
+                  matchingBudgetsForTag.length > 1 && !budgetItemId
+                    ? 'text-amber-300'
+                    : 'text-slate-400'
+                }`}
+              >
+                {matchingBudgetsForTag.length > 1
+                  ? `Hangi "${primaryTag}" sabit giderinden düşülsün?`
+                  : 'Sabit Gider Kaleminden Düş (Opsiyonel)'}
               </label>
               <select
                 value={budgetItemId}
                 onChange={(e) => setBudgetItemId(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-400 rounded-xl px-3.5 py-2.5 text-xs text-slate-100 outline-none"
+                className={`w-full bg-slate-950 rounded-xl px-3.5 py-2.5 text-xs text-slate-100 outline-none border transition ${
+                  matchingBudgetsForTag.length > 1 && !budgetItemId
+                    ? 'border-amber-400/70'
+                    : 'border-slate-800 focus:border-emerald-400'
+                }`}
               >
                 <option value="">
-                  {matchingBudgetsForTag.length > 0
+                  {matchingBudgetsForTag.length === 1
                     ? `Otomatik eşleş (${matchingBudgetsForTag[0].name})`
-                    : 'Sabit gidere bağlama (Serbest harcama)'}
+                    : matchingBudgetsForTag.length > 1
+                      ? 'Seçiniz (Sabit gidere bağlamadan kaydet)'
+                      : 'Sabit gidere bağlama (Serbest harcama)'}
                 </option>
                 {monthBudgets
                   .filter((b) => b.active)
