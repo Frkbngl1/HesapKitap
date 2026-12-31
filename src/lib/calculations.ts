@@ -1,0 +1,432 @@
+import type {
+  BudgetItem,
+  BudgetProgress,
+  DailyTrendPoint,
+  MonthConfig,
+  MonthlyComparisonPoint,
+  MonthSummary,
+  OvertimeBreakdown,
+  Tag,
+  TagBreakdownItem,
+  Transaction,
+} from '../types/finance';
+
+export function round2(value: number): number {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+export function normalizeText(value: string): string {
+  return value.trim().toLocaleLowerCase('tr-TR');
+}
+
+export function computePlannedTry(item: BudgetItem, cnyTryRate: number): number {
+  if (item.currency === 'CNY') {
+    return Math.round(item.unitAmount * cnyTryRate);
+  }
+  return round2(item.unitAmount);
+}
+
+export function computeBudgetProgress(
+  budgets: BudgetItem[],
+  monthTransactions: Transaction[],
+  cnyTryRate: number
+): BudgetProgress[] {
+  const activeBudgets = budgets
+    .filter((b) => b.active)
+    .sort((a, b) => a.order - b.order);
+
+  const expenses = monthTransactions.filter((t) => t.type === 'gider');
+
+  return activeBudgets.map((item) => {
+    const plannedTry = computePlannedTry(item, cnyTryRate);
+    const normalizedBudgetTag = normalizeText(item.tag);
+
+    const spentTry = round2(
+      expenses.reduce((sum, tx) => {
+        const directMatch = tx.budgetItemId && tx.budgetItemId === item.id;
+        const tagMatch =
+          !tx.budgetItemId &&
+          normalizedBudgetTag.length > 0 &&
+          normalizeText(tx.primaryTag) === normalizedBudgetTag;
+
+        return directMatch || tagMatch ? sum + tx.amount : sum;
+      }, 0)
+    );
+
+    const remainingTry = Math.max(0, round2(plannedTry - spentTry));
+    const overBudgetTry = Math.max(0, round2(spentTry - plannedTry));
+    const percent =
+      plannedTry > 0
+        ? Math.min(100, Math.round((spentTry / plannedTry) * 100))
+        : spentTry > 0
+          ? 100
+          : 0;
+
+    let status: BudgetProgress['status'] = 'pending';
+    if (remainingTry <= 0 && plannedTry > 0) {
+      status = 'paid';
+    } else if (spentTry > 0) {
+      status = 'partial';
+    }
+
+    return {
+      item,
+      plannedTry,
+      spentTry,
+      remainingTry,
+      overBudgetTry,
+      percent,
+      status,
+    };
+  });
+}
+
+export function computeMonthSummary(
+  monthConfig: MonthConfig,
+  monthTransactions: Transaction[],
+  budgets: BudgetItem[],
+  cnyTryRate: number
+): MonthSummary {
+  let bankBalance = monthConfig.bankOpeningBalance;
+  let cashBalance = monthConfig.cashOpeningBalance;
+  let totalIncome = 0;
+  let totalExpense = 0;
+
+  for (const tx of monthTransactions) {
+    if (tx.type === 'gider') {
+      totalExpense += tx.amount;
+      if (tx.wallet === 'Banka') {
+        bankBalance -= tx.amount;
+      } else {
+        cashBalance -= tx.amount;
+      }
+    } else if (tx.type === 'gelir') {
+      totalIncome += tx.amount;
+      if (tx.wallet === 'Banka') {
+        bankBalance += tx.amount;
+      } else {
+        cashBalance += tx.amount;
+      }
+    } else if (tx.type === 'transfer') {
+      const target = tx.targetWallet ?? (tx.wallet === 'Banka' ? 'Nakit' : 'Banka');
+      if (target !== tx.wallet) {
+        if (tx.wallet === 'Banka') {
+          bankBalance -= tx.amount;
+          cashBalance += tx.amount;
+        } else {
+          cashBalance -= tx.amount;
+          bankBalance += tx.amount;
+        }
+      }
+    }
+  }
+
+  bankBalance = round2(bankBalance);
+  cashBalance = round2(cashBalance);
+  totalIncome = round2(totalIncome);
+  totalExpense = round2(totalExpense);
+
+  const totalBalance = round2(bankBalance + cashBalance);
+  const progress = computeBudgetProgress(budgets, monthTransactions, cnyTryRate);
+
+  const totalPlannedBudgets = round2(
+    progress.reduce((sum, p) => sum + p.plannedTry, 0)
+  );
+  const totalRemainingBudgets = round2(
+    progress.reduce((sum, p) => sum + p.remainingTry, 0)
+  );
+  const totalSpentOnBudgets = round2(
+    progress.reduce((sum, p) => sum + Math.min(p.spentTry, p.plannedTry), 0)
+  );
+
+  const estimatedRemainingTotal = round2(totalBalance - totalRemainingBudgets);
+  const estimatedRemainingBankOnly = round2(bankBalance - totalRemainingBudgets);
+
+  const budgetCompletionPercent =
+    totalPlannedBudgets > 0
+      ? Math.min(
+          100,
+          Math.round(
+            ((totalPlannedBudgets - totalRemainingBudgets) / totalPlannedBudgets) * 100
+          )
+        )
+      : 100;
+
+  return {
+    month: monthConfig.month,
+    bankOpeningBalance: monthConfig.bankOpeningBalance,
+    cashOpeningBalance: monthConfig.cashOpeningBalance,
+    bankBalance,
+    cashBalance,
+    totalBalance,
+    totalIncome,
+    totalExpense,
+    netCashFlow: round2(totalIncome - totalExpense),
+    totalPlannedBudgets,
+    totalSpentOnBudgets,
+    totalRemainingBudgets,
+    estimatedRemainingTotal,
+    estimatedRemainingBankOnly,
+    budgetCompletionPercent,
+  };
+}
+
+export function computeOvertime(
+  sundayHours: number,
+  saturdayHours: number,
+  holidayDays: number,
+  baseSalary: number
+): OvertimeBreakdown {
+  const safeSunday = Math.max(0, sundayHours || 0);
+  const safeSaturday = Math.max(0, saturdayHours || 0);
+  const safeHoliday = Math.max(0, holidayDays || 0);
+  const safeSalary = Math.max(0, baseSalary || 0);
+
+  // Matches Google Sheet formulas:
+  // Sunday: ROUND(QUOTIENT(P1, 4) * (salary/30) + MOD(P1, 4) * 1.5 * (salary/225), 0)
+  const sundayPay = Math.round(
+    Math.floor(safeSunday / 4) * (safeSalary / 30) +
+      (safeSunday % 4) * 1.5 * (safeSalary / 225)
+  );
+
+  // Saturday: ROUND(P2 * 1.5 * (salary/225), 0)
+  const saturdayPay = Math.round(safeSaturday * 1.5 * (safeSalary / 225));
+
+  // Public Holiday: ROUND(P3 * salary / 30, 0)
+  const holidayPay = Math.round(safeHoliday * (safeSalary / 30));
+
+  return {
+    sundayPay,
+    saturdayPay,
+    holidayPay,
+    totalPay: sundayPay + saturdayPay + holidayPay,
+  };
+}
+
+export function computeTagBreakdown(
+  monthTransactions: Transaction[],
+  tags: Tag[],
+  type: 'gider' | 'gelir' = 'gider'
+): TagBreakdownItem[] {
+  const filtered = monthTransactions.filter((t) => t.type === type);
+  const total = filtered.reduce((sum, tx) => sum + tx.amount, 0);
+  if (total <= 0) return [];
+
+  const tagMap = new Map<string, Tag>();
+  for (const tag of tags) {
+    tagMap.set(normalizeText(tag.name), tag);
+  }
+
+  const buckets = new Map<string, { name: string; amount: number; count: number }>();
+  for (const tx of filtered) {
+    const rawName = tx.primaryTag.trim() || 'Etiketsiz';
+    const key = normalizeText(rawName);
+    const existing = buckets.get(key);
+    if (existing) {
+      existing.amount = round2(existing.amount + tx.amount);
+      existing.count += 1;
+    } else {
+      buckets.set(key, { name: rawName, amount: round2(tx.amount), count: 1 });
+    }
+  }
+
+  const fallbackPalette = [
+    '#10b981',
+    '#06b6d4',
+    '#8b5cf6',
+    '#f59e0b',
+    '#ef4444',
+    '#ec4899',
+    '#3b82f6',
+    '#84cc16',
+  ];
+
+  return [...buckets.values()]
+    .sort((a, b) => b.amount - a.amount)
+    .map((entry, idx) => {
+      const tagDef = tagMap.get(normalizeText(entry.name));
+      return {
+        tagName: tagDef?.name ?? entry.name,
+        color: tagDef?.color ?? fallbackPalette[idx % fallbackPalette.length],
+        icon: tagDef?.icon ?? 'tag',
+        amount: entry.amount,
+        count: entry.count,
+        percent: Math.round((entry.amount / total) * 1000) / 10,
+      };
+    });
+}
+
+export function computeDailyTrend(
+  monthConfig: MonthConfig,
+  monthTransactions: Transaction[],
+  budgets: BudgetItem[],
+  cnyTryRate: number
+): DailyTrendPoint[] {
+  const sorted = [...monthTransactions].sort((a, b) =>
+    a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt)
+  );
+
+  const uniqueDates = [...new Set(sorted.map((t) => t.date))].sort();
+  if (uniqueDates.length === 0) {
+    const summary = computeMonthSummary(monthConfig, [], budgets, cnyTryRate);
+    return [
+      {
+        date: `${monthConfig.month}-01`,
+        label: 'Başlangıç',
+        totalBalance: summary.totalBalance,
+        estimatedRemaining: summary.estimatedRemainingTotal,
+        dailyExpense: 0,
+        dailyIncome: 0,
+      },
+    ];
+  }
+
+  const points: DailyTrendPoint[] = [];
+  const cumulative: Transaction[] = [];
+
+  for (const date of uniqueDates) {
+    const dayTxs = sorted.filter((t) => t.date === date);
+    cumulative.push(...dayTxs);
+
+    const summary = computeMonthSummary(monthConfig, cumulative, budgets, cnyTryRate);
+    const dailyExpense = round2(
+      dayTxs.filter((t) => t.type === 'gider').reduce((s, t) => s + t.amount, 0)
+    );
+    const dailyIncome = round2(
+      dayTxs.filter((t) => t.type === 'gelir').reduce((s, t) => s + t.amount, 0)
+    );
+
+    const dayPart = date.split('-')[2] ?? date;
+    points.push({
+      date,
+      label: `${parseInt(dayPart, 10)}`,
+      totalBalance: summary.totalBalance,
+      estimatedRemaining: summary.estimatedRemainingTotal,
+      dailyExpense,
+      dailyIncome,
+    });
+  }
+
+  return points;
+}
+
+export function computeMultiMonthComparison(
+  months: MonthConfig[],
+  allTransactions: Transaction[]
+): MonthlyComparisonPoint[] {
+  const monthSet = new Set<string>(months.map((m) => m.month));
+  for (const tx of allTransactions) {
+    if (tx.month) monthSet.add(tx.month);
+  }
+
+  const sortedMonths = [...monthSet].sort().slice(-6);
+
+  return sortedMonths.map((month) => {
+    const txs = allTransactions.filter((t) => t.month === month);
+    const income = round2(
+      txs.filter((t) => t.type === 'gelir').reduce((s, t) => s + t.amount, 0)
+    );
+    const expense = round2(
+      txs.filter((t) => t.type === 'gider').reduce((s, t) => s + t.amount, 0)
+    );
+    return {
+      month,
+      label: formatMonthShort(month),
+      income,
+      expense,
+      net: round2(income - expense),
+    };
+  });
+}
+
+const TURKISH_MONTHS = [
+  'Ocak',
+  'Şubat',
+  'Mart',
+  'Nisan',
+  'Mayıs',
+  'Haziran',
+  'Temmuz',
+  'Ağustos',
+  'Eylül',
+  'Ekim',
+  'Kasım',
+  'Aralık',
+];
+
+const TURKISH_MONTHS_SHORT = [
+  'Oca',
+  'Şub',
+  'Mar',
+  'Nis',
+  'May',
+  'Haz',
+  'Tem',
+  'Ağu',
+  'Eyl',
+  'Eki',
+  'Kas',
+  'Ara',
+];
+
+export function formatMonthLabel(monthKey: string): string {
+  const [yearStr, monthStr] = monthKey.split('-');
+  const idx = parseInt(monthStr, 10) - 1;
+  if (idx < 0 || idx > 11 || !yearStr) return monthKey;
+  return `${TURKISH_MONTHS[idx]} ${yearStr}`;
+}
+
+export function formatMonthShort(monthKey: string): string {
+  const [yearStr, monthStr] = monthKey.split('-');
+  const idx = parseInt(monthStr, 10) - 1;
+  if (idx < 0 || idx > 11 || !yearStr) return monthKey;
+  return `${TURKISH_MONTHS_SHORT[idx]} '${yearStr.slice(-2)}`;
+}
+
+export function shiftMonth(monthKey: string, delta: number): string {
+  const [yearStr, monthStr] = monthKey.split('-');
+  const d = new Date(parseInt(yearStr, 10), parseInt(monthStr, 10) - 1 + delta, 1);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  return `${y}-${m}`;
+}
+
+export function getTodayIso(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function getCurrentMonthKey(): string {
+  return getTodayIso().slice(0, 7);
+}
+
+export function formatTRY(amount: number, masked = false): string {
+  if (masked) return '•••••• ₺';
+  return new Intl.NumberFormat('tr-TR', {
+    style: 'currency',
+    currency: 'TRY',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(amount);
+}
+
+export function formatCompactTRY(amount: number, masked = false): string {
+  if (masked) return '••••';
+  return new Intl.NumberFormat('tr-TR', {
+    maximumFractionDigits: 0,
+  }).format(amount) + ' ₺';
+}
+
+export function formatDateTurkish(isoDate: string): string {
+  const [y, m, d] = isoDate.split('-');
+  const idx = parseInt(m, 10) - 1;
+  if (idx < 0 || idx > 11 || !d) return isoDate;
+  return `${parseInt(d, 10)} ${TURKISH_MONTHS[idx]} ${y}`;
+}
+
+export function generateId(prefix = 'id'): string {
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}

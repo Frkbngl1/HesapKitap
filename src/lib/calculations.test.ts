@@ -1,0 +1,278 @@
+import { describe, expect, it } from 'vitest';
+import {
+  computeBudgetProgress,
+  computeMonthSummary,
+  computeOvertime,
+  computePlannedTry,
+  computeTagBreakdown,
+} from './calculations';
+import type { BudgetItem, MonthConfig, Tag, Transaction } from '../types/finance';
+
+describe('computeOvertime', () => {
+  it('matches December sheet overtime formula exactly (16.5h Sun, 21.5h Sat, 70000 TRY)', () => {
+    const res = computeOvertime(16.5, 21.5, 0, 70000);
+    expect(res.sundayPay).toBe(9567);
+    expect(res.saturdayPay).toBe(10033);
+    expect(res.holidayPay).toBe(0);
+    expect(res.totalPay).toBe(19600);
+  });
+
+  it('matches November sheet overtime formula exactly (27h Sun, 30h Sat, 70000 TRY)', () => {
+    const res = computeOvertime(27, 30, 0, 70000);
+    expect(res.sundayPay).toBe(15400);
+    expect(res.saturdayPay).toBe(14000);
+    expect(res.totalPay).toBe(29400);
+  });
+
+  it('recalculates dynamically when base salary changes', () => {
+    const res = computeOvertime(8, 10, 1, 90000);
+    // Sunday: 2 * (90000/30) = 6000
+    // Saturday: 10 * 1.5 * (90000/225) = 6000
+    // Holiday: 1 * (90000/30) = 3000
+    expect(res.sundayPay).toBe(6000);
+    expect(res.saturdayPay).toBe(6000);
+    expect(res.holidayPay).toBe(3000);
+    expect(res.totalPay).toBe(15000);
+  });
+});
+
+describe('computePlannedTry & computeBudgetProgress', () => {
+  const cnyRate = 7.635;
+
+  const budgets: BudgetItem[] = [
+    {
+      id: 'b_sigorta',
+      month: '2026-12',
+      name: 'Sigorta',
+      tag: 'Sigorta',
+      currency: 'CNY',
+      unitAmount: 800,
+      active: true,
+      order: 1,
+    },
+    {
+      id: 'b_alisveris',
+      month: '2026-12',
+      name: 'Alışveriş',
+      tag: 'Alışveriş',
+      currency: 'TRY',
+      unitAmount: 10000,
+      active: true,
+      order: 2,
+    },
+    {
+      id: 'b_kira',
+      month: '2026-12',
+      name: 'Kira',
+      tag: 'Kira',
+      currency: 'TRY',
+      unitAmount: 13000,
+      active: true,
+      order: 3,
+    },
+  ];
+
+  it('converts CNY budget items using live rate rounded to nearest TRY', () => {
+    expect(computePlannedTry(budgets[0], cnyRate)).toBe(6108);
+    expect(computePlannedTry(budgets[1], cnyRate)).toBe(10000);
+  });
+
+  it('tracks remaining mandatory budgets without wildcard collisions', () => {
+    const txs: Transaction[] = [
+      {
+        id: 't1',
+        date: '2026-12-02',
+        month: '2026-12',
+        type: 'gider',
+        wallet: 'Banka',
+        amount: 6108,
+        primaryTag: 'Sigorta',
+        extraTags: [],
+        note: '',
+        createdAt: '2026-12-02T10:00:00Z',
+      },
+      {
+        id: 't2',
+        date: '2026-12-05',
+        month: '2026-12',
+        type: 'gider',
+        wallet: 'Banka',
+        amount: 2500,
+        primaryTag: 'Alışveriş',
+        extraTags: ['Market'],
+        note: 'Haftalık market',
+        createdAt: '2026-12-05T10:00:00Z',
+      },
+      {
+        id: 't3',
+        date: '2026-12-06',
+        month: '2026-12',
+        type: 'gider',
+        wallet: 'Nakit',
+        amount: 1500,
+        primaryTag: 'Alışveriş',
+        extraTags: [],
+        note: 'Pazar',
+        createdAt: '2026-12-06T10:00:00Z',
+      },
+    ];
+
+    const progress = computeBudgetProgress(budgets, txs, cnyRate);
+    expect(progress[0].status).toBe('paid');
+    expect(progress[0].remainingTry).toBe(0);
+
+    expect(progress[1].spentTry).toBe(4000);
+    expect(progress[1].remainingTry).toBe(6000);
+    expect(progress[1].status).toBe('partial');
+
+    expect(progress[2].remainingTry).toBe(13000);
+    expect(progress[2].status).toBe('pending');
+  });
+});
+
+describe('computeMonthSummary (Banka, Nakit, Transfer & Tahmini Kalan)', () => {
+  const monthConfig: MonthConfig = {
+    month: '2026-12',
+    bankOpeningBalance: 44500,
+    cashOpeningBalance: 1500,
+    sundayHours: 0,
+    saturdayHours: 0,
+    holidayDays: 0,
+  };
+
+  const budgets: BudgetItem[] = [
+    {
+      id: 'b_kira',
+      month: '2026-12',
+      name: 'Kira',
+      tag: 'Kira',
+      currency: 'TRY',
+      unitAmount: 13000,
+      active: true,
+      order: 1,
+    },
+    {
+      id: 'b_aidat',
+      month: '2026-12',
+      name: 'Aidat',
+      tag: 'Aidat',
+      currency: 'TRY',
+      unitAmount: 5000,
+      active: true,
+      order: 2,
+    },
+  ];
+
+  it('handles bank/cash transfers without inflating expense and computes estimatedRemaining accurately', () => {
+    const txs: Transaction[] = [
+      // Banka -> Nakit transfer (1000 TRY)
+      {
+        id: 't1',
+        date: '2026-12-02',
+        month: '2026-12',
+        type: 'transfer',
+        wallet: 'Banka',
+        targetWallet: 'Nakit',
+        amount: 1000,
+        primaryTag: '',
+        extraTags: [],
+        note: 'ATM nakit çekim',
+        createdAt: '2026-12-02T09:00:00Z',
+      },
+      // Kira paid from Banka (13000)
+      {
+        id: 't2',
+        date: '2026-12-03',
+        month: '2026-12',
+        type: 'gider',
+        wallet: 'Banka',
+        amount: 13000,
+        primaryTag: 'Kira',
+        extraTags: [],
+        budgetItemId: 'b_kira',
+        note: 'Aralık kirası',
+        createdAt: '2026-12-03T09:00:00Z',
+      },
+      // Cash expense (500)
+      {
+        id: 't3',
+        date: '2026-12-04',
+        month: '2026-12',
+        type: 'gider',
+        wallet: 'Nakit',
+        amount: 500,
+        primaryTag: 'Sigara',
+        extraTags: [],
+        note: '',
+        createdAt: '2026-12-04T09:00:00Z',
+      },
+      // Income to Banka (10000)
+      {
+        id: 't4',
+        date: '2026-12-10',
+        month: '2026-12',
+        type: 'gelir',
+        wallet: 'Banka',
+        amount: 10000,
+        primaryTag: 'Mesai',
+        extraTags: [],
+        note: 'Mesai ödemesi',
+        createdAt: '2026-12-10T09:00:00Z',
+      },
+    ];
+
+    const summary = computeMonthSummary(monthConfig, txs, budgets, 7.64);
+    // Bank: 44500 - 1000 - 13000 + 10000 = 40500
+    // Cash: 1500 + 1000 - 500 = 2000
+    expect(summary.bankBalance).toBe(40500);
+    expect(summary.cashBalance).toBe(2000);
+    expect(summary.totalBalance).toBe(42500);
+    expect(summary.totalExpense).toBe(13500); // transfer NOT counted!
+    expect(summary.totalIncome).toBe(10000);
+    // Remaining budgets: Kira paid (0) + Aidat unpaid (5000) = 5000
+    expect(summary.totalRemainingBudgets).toBe(5000);
+    expect(summary.estimatedRemainingTotal).toBe(37500);
+    expect(summary.estimatedRemainingBankOnly).toBe(35500);
+  });
+});
+
+describe('computeTagBreakdown', () => {
+  it('aggregates expenses by primary tag sorted descending', () => {
+    const tags: Tag[] = [
+      { id: '1', name: 'Kira', type: 'gider', color: '#ef4444', icon: 'home', active: true },
+      { id: '2', name: 'Alışveriş', type: 'gider', color: '#10b981', icon: 'shopping-bag', active: true },
+    ];
+    const txs: Transaction[] = [
+      {
+        id: 't1',
+        date: '2026-12-01',
+        month: '2026-12',
+        type: 'gider',
+        wallet: 'Banka',
+        amount: 2000,
+        primaryTag: 'Alışveriş',
+        extraTags: [],
+        note: '',
+        createdAt: '2026-12-01T10:00:00Z',
+      },
+      {
+        id: 't2',
+        date: '2026-12-02',
+        month: '2026-12',
+        type: 'gider',
+        wallet: 'Banka',
+        amount: 6000,
+        primaryTag: 'Kira',
+        extraTags: [],
+        note: '',
+        createdAt: '2026-12-02T10:00:00Z',
+      },
+    ];
+    const breakdown = computeTagBreakdown(txs, tags);
+    expect(breakdown).toHaveLength(2);
+    expect(breakdown[0].tagName).toBe('Kira');
+    expect(breakdown[0].percent).toBe(75);
+    expect(breakdown[1].tagName).toBe('Alışveriş');
+    expect(breakdown[1].percent).toBe(25);
+  });
+});
