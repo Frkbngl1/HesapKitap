@@ -97,6 +97,85 @@ export function resolveBudgetsForMonth(
   return { items: projected, inheritedFromMonth: sourceMonth };
 }
 
+/**
+ * Applies a budget item add/edit to the target month AND propagates the change
+ * forward to all already-materialized future months (> item.month), while
+ * leaving all earlier months (< item.month) completely untouched.
+ */
+export function propagateBudgetUpsertToFutureMonths(
+  allBudgets: BudgetItem[],
+  item: BudgetItem,
+  previousItem?: BudgetItem
+): { nextBudgets: BudgetItem[]; upsertedItems: BudgetItem[] } {
+  const upsertedItems: BudgetItem[] = [item];
+  const existsInTarget = allBudgets.some((b) => b.id === item.id);
+  let nextBudgets = existsInTarget
+    ? allBudgets.map((b) => (b.id === item.id ? item : b))
+    : [...allBudgets, item];
+
+  const futureMonths = [
+    ...new Set(nextBudgets.filter((b) => b.month > item.month).map((b) => b.month)),
+  ].sort();
+
+  const matchName = normalizeText(previousItem?.name ?? item.name);
+
+  for (const futureMonth of futureMonths) {
+    const futureRows = nextBudgets.filter((b) => b.month === futureMonth);
+    const matchingFuture = futureRows.find((b) => normalizeText(b.name) === matchName);
+
+    if (matchingFuture) {
+      const updatedFuture: BudgetItem = {
+        ...matchingFuture,
+        name: item.name,
+        tag: item.tag,
+        currency: item.currency,
+        unitAmount: item.unitAmount,
+        active: item.active,
+      };
+      nextBudgets = nextBudgets.map((b) => (b.id === matchingFuture.id ? updatedFuture : b));
+      upsertedItems.push(updatedFuture);
+    } else {
+      const maxOrder = futureRows.reduce((m, b) => Math.max(m, b.order), 0);
+      const createdFuture: BudgetItem = {
+        ...item,
+        id: generateId(`bud_${futureMonth}`),
+        month: futureMonth,
+        order: maxOrder + 1,
+      };
+      nextBudgets = [...nextBudgets, createdFuture];
+      upsertedItems.push(createdFuture);
+    }
+  }
+
+  return { nextBudgets, upsertedItems };
+}
+
+/**
+ * Deletes a budget item from its month AND removes matching items from all
+ * already-materialized future months (> target.month), leaving earlier months untouched.
+ */
+export function propagateBudgetDeleteToFutureMonths(
+  allBudgets: BudgetItem[],
+  targetItem: BudgetItem
+): { nextBudgets: BudgetItem[]; deletedIds: string[] } {
+  const targetName = normalizeText(targetItem.name);
+  const deletedIds: string[] = [];
+
+  const nextBudgets = allBudgets.filter((b) => {
+    if (b.id === targetItem.id) {
+      deletedIds.push(b.id);
+      return false;
+    }
+    if (b.month > targetItem.month && normalizeText(b.name) === targetName) {
+      deletedIds.push(b.id);
+      return false;
+    }
+    return true;
+  });
+
+  return { nextBudgets, deletedIds };
+}
+
 export function computeBudgetProgress(
   budgets: BudgetItem[],
   monthTransactions: Transaction[],

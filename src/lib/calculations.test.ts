@@ -6,6 +6,8 @@ import {
   computePlannedTry,
   computeTagBreakdown,
   parseMoneyInput,
+  propagateBudgetDeleteToFutureMonths,
+  propagateBudgetUpsertToFutureMonths,
   resolveBudgetsForMonth,
 } from './calculations';
 import type { BudgetItem, MonthConfig, Tag, Transaction } from '../types/finance';
@@ -308,5 +310,59 @@ describe('resolveBudgetsForMonth', () => {
     const res = resolveBudgetsForMonth(decBudgets, '2026-12');
     expect(res.inheritedFromMonth).toBeNull();
     expect(res.items).toHaveLength(2);
+  });
+});
+
+describe('forward-only budget propagation', () => {
+  const multiMonthBudgets: BudgetItem[] = [
+    { id: 'b_nov_kira', month: '2026-11', name: 'Kira', tag: 'Kira', currency: 'TRY', unitAmount: 13000, active: true, order: 1 },
+    { id: 'b_dec_kira', month: '2026-12', name: 'Kira', tag: 'Kira', currency: 'TRY', unitAmount: 13000, active: true, order: 1 },
+    { id: 'b_jan_kira', month: '2027-01', name: 'Kira', tag: 'Kira', currency: 'TRY', unitAmount: 13000, active: true, order: 1 },
+    { id: 'b_feb_kira', month: '2027-02', name: 'Kira', tag: 'Kira', currency: 'TRY', unitAmount: 13000, active: true, order: 1 },
+  ];
+
+  it('updates edited month and all future months while keeping past months untouched', () => {
+    const edited: BudgetItem = { ...multiMonthBudgets[1], unitAmount: 18000 };
+    const { nextBudgets, upsertedItems } = propagateBudgetUpsertToFutureMonths(
+      multiMonthBudgets,
+      edited,
+      multiMonthBudgets[1]
+    );
+
+    expect(upsertedItems).toHaveLength(3); // Dec, Jan, Feb
+    expect(nextBudgets.find((b) => b.month === '2026-11')?.unitAmount).toBe(13000); // Past untouched!
+    expect(nextBudgets.find((b) => b.month === '2026-12')?.unitAmount).toBe(18000);
+    expect(nextBudgets.find((b) => b.month === '2027-01')?.unitAmount).toBe(18000);
+    expect(nextBudgets.find((b) => b.month === '2027-02')?.unitAmount).toBe(18000);
+  });
+
+  it('adds a new budget item to current and future months only', () => {
+    const newItem: BudgetItem = {
+      id: 'b_dec_spor',
+      month: '2026-12',
+      name: 'Spor',
+      tag: 'Kişisel',
+      currency: 'TRY',
+      unitAmount: 1500,
+      active: true,
+      order: 2,
+    };
+    const { nextBudgets } = propagateBudgetUpsertToFutureMonths(multiMonthBudgets, newItem);
+
+    expect(nextBudgets.filter((b) => b.month === '2026-11')).toHaveLength(1); // Past untouched!
+    expect(nextBudgets.filter((b) => b.month === '2026-12')).toHaveLength(2);
+    expect(nextBudgets.filter((b) => b.month === '2027-01')).toHaveLength(2);
+    expect(nextBudgets.filter((b) => b.month === '2027-02')).toHaveLength(2);
+  });
+
+  it('deletes from current and future months while keeping past months untouched', () => {
+    const { nextBudgets, deletedIds } = propagateBudgetDeleteToFutureMonths(
+      multiMonthBudgets,
+      multiMonthBudgets[1]
+    );
+
+    expect(deletedIds).toEqual(['b_dec_kira', 'b_jan_kira', 'b_feb_kira']);
+    expect(nextBudgets).toHaveLength(1);
+    expect(nextBudgets[0].month).toBe('2026-11');
   });
 });

@@ -16,6 +16,8 @@ import {
   generateId,
   getCurrentMonthKey,
   normalizeText,
+  propagateBudgetDeleteToFutureMonths,
+  propagateBudgetUpsertToFutureMonths,
   resolveBudgetsForMonth,
   shiftMonth,
 } from '../lib/calculations';
@@ -324,37 +326,57 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const targetResolved = resolveBudgetsForMonth(dataset.budgets, item.month);
       const isInheritedTarget = targetResolved.inheritedFromMonth !== null;
 
-      let materializedList: BudgetItem[] | null = null;
-      if (isInheritedTarget) {
-        const existsInProjected = targetResolved.items.some((b) => b.id === item.id);
-        materializedList = existsInProjected
-          ? targetResolved.items.map((b) => (b.id === item.id ? item : b))
-          : [...targetResolved.items, item];
-      }
+      // Base list before applying this item (if inherited, materialize target month first)
+      const baseBudgets = isInheritedTarget
+        ? [...dataset.budgets.filter((b) => b.month !== item.month), ...targetResolved.items]
+        : dataset.budgets;
+
+      const previousItem = baseBudgets.find((b) => b.id === item.id);
+      const { nextBudgets, upsertedItems } = propagateBudgetUpsertToFutureMonths(
+        baseBudgets,
+        item,
+        previousItem
+      );
 
       setDataset((prev) => {
-        if (materializedList) {
-          const otherMonths = prev.budgets.filter((b) => b.month !== item.month);
-          return { ...prev, budgets: [...otherMonths, ...materializedList] };
-        }
-        const exists = prev.budgets.some((b) => b.id === item.id);
-        const budgets = exists
-          ? prev.budgets.map((b) => (b.id === item.id ? item : b))
-          : [...prev.budgets, item];
-        return { ...prev, budgets };
+        const prevBase = isInheritedTarget
+          ? [...prev.budgets.filter((b) => b.month !== item.month), ...targetResolved.items]
+          : prev.budgets;
+        const prevItem = prevBase.find((b) => b.id === item.id);
+        return {
+          ...prev,
+          budgets: propagateBudgetUpsertToFutureMonths(prevBase, item, prevItem).nextBudgets,
+        };
       });
 
-      showToast(input.id ? 'Sabit gider güncellendi.' : 'Sabit gider eklendi.');
+      const futureCount = upsertedItems.length - 1;
+      showToast(
+        futureCount > 0
+          ? `${input.id ? 'Sabit gider güncellendi' : 'Sabit gider eklendi'} (+${futureCount} sonraki aya yansıtıldı).`
+          : input.id
+            ? 'Sabit gider güncellendi.'
+            : 'Sabit gider eklendi.'
+      );
+
       await syncWrite(async () => {
-        if (materializedList) {
+        if (isInheritedTarget) {
+          const targetMonthItems = nextBudgets.filter((b) => b.month === item.month);
           await sheetsApi.copyBudgetsToMonth(
             connection,
             targetResolved.inheritedFromMonth!,
             item.month,
-            materializedList
+            targetMonthItems
           );
+          // Also sync any already-materialized months after item.month
+          for (const extra of upsertedItems) {
+            if (extra.month > item.month) {
+              await sheetsApi.saveBudgetItem(connection, extra);
+            }
+          }
         } else {
-          await sheetsApi.saveBudgetItem(connection, item);
+          for (const changed of upsertedItems) {
+            await sheetsApi.saveBudgetItem(connection, changed);
+          }
         }
       });
     },
@@ -364,35 +386,58 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const deleteBudgetItem = useCallback(
     async (id: string) => {
       const isInheritedCurrent = inheritedBudgetsFromMonth !== null;
-      const remainingProjected = isInheritedCurrent
-        ? monthBudgets.filter((b) => b.id !== id)
-        : null;
+      const baseBudgets = isInheritedCurrent
+        ? [...dataset.budgets.filter((b) => b.month !== selectedMonth), ...monthBudgets]
+        : dataset.budgets;
+
+      const targetItem = baseBudgets.find((b) => b.id === id);
+      if (!targetItem) return;
+
+      const { nextBudgets, deletedIds } = propagateBudgetDeleteToFutureMonths(
+        baseBudgets,
+        targetItem
+      );
 
       setDataset((prev) => {
-        if (remainingProjected) {
-          const otherMonths = prev.budgets.filter((b) => b.month !== selectedMonth);
-          return { ...prev, budgets: [...otherMonths, ...remainingProjected] };
-        }
+        const prevBase = isInheritedCurrent
+          ? [...prev.budgets.filter((b) => b.month !== selectedMonth), ...monthBudgets]
+          : prev.budgets;
         return {
           ...prev,
-          budgets: prev.budgets.filter((b) => b.id !== id),
+          budgets: propagateBudgetDeleteToFutureMonths(prevBase, targetItem).nextBudgets,
         };
       });
-      showToast('Sabit gider silindi.', 'info');
+
+      const futureDeleted = deletedIds.length - 1;
+      showToast(
+        futureDeleted > 0
+          ? `Sabit gider silindi (+${futureDeleted} sonraki aydan kaldırıldı).`
+          : 'Sabit gider silindi.',
+        'info'
+      );
+
       await syncWrite(async () => {
-        if (remainingProjected) {
+        if (isInheritedCurrent) {
+          const remainingForCurrent = nextBudgets.filter((b) => b.month === selectedMonth);
           await sheetsApi.copyBudgetsToMonth(
             connection,
             inheritedBudgetsFromMonth!,
             selectedMonth,
-            remainingProjected
+            remainingForCurrent
           );
+          for (const delId of deletedIds) {
+            if (delId !== id) {
+              await sheetsApi.deleteBudgetItem(connection, delId);
+            }
+          }
         } else {
-          await sheetsApi.deleteBudgetItem(connection, id);
+          for (const delId of deletedIds) {
+            await sheetsApi.deleteBudgetItem(connection, delId);
+          }
         }
       });
     },
-    [connection, inheritedBudgetsFromMonth, monthBudgets, selectedMonth, showToast, syncWrite]
+    [connection, dataset.budgets, inheritedBudgetsFromMonth, monthBudgets, selectedMonth, showToast, syncWrite]
   );
 
   const materializeCurrentMonthBudgets = useCallback(
