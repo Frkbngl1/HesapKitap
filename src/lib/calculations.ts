@@ -11,6 +11,13 @@ import type {
   Transaction,
 } from '../types/finance';
 
+export const SALARY_ROLLOVER_TAG_ID = 'tag_maas_yeni_ay';
+export const SALARY_ROLLOVER_TAG_NAME = 'Maaş (Yeni Ay)';
+
+export function isSalaryRolloverTag(tagName: string): boolean {
+  return normalizeText(tagName) === normalizeText(SALARY_ROLLOVER_TAG_NAME);
+}
+
 export function round2(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
@@ -604,10 +611,17 @@ export function computeDailyTrend(
       dayTxs.filter((t) => t.type === 'gelir').reduce((s, t) => s + t.amount, 0)
     );
 
-    const dayPart = date.split('-')[2] ?? date;
+    const [, mPart, dayPart] = date.split('-');
+    const isDifferentCalendarMonth = date.slice(0, 7) !== monthConfig.month;
+    const mIdx = parseInt(mPart ?? '', 10) - 1;
+    const label =
+      isDifferentCalendarMonth && mIdx >= 0 && mIdx <= 11
+        ? `${parseInt(dayPart ?? date, 10)} ${TURKISH_MONTHS_SHORT[mIdx]}`
+        : `${parseInt(dayPart ?? date, 10)}`;
+
     points.push({
       date,
-      label: `${parseInt(dayPart, 10)}`,
+      label,
       totalBalance: summary.totalBalance,
       estimatedRemaining: summary.estimatedRemainingTotal,
       dailyExpense,

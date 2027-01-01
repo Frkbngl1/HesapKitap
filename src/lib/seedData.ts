@@ -15,7 +15,8 @@ export const DEFAULT_TAGS: Tag[] = [
   { id: 'tag_hediye', name: 'Hediye & Sosyal', type: 'gider', color: '#d946ef', icon: 'gift', active: true },
   { id: 'tag_kisisel', name: 'Kişisel', type: 'gider', color: '#78716c', icon: 'coffee', active: true },
   { id: 'tag_mesai', name: 'Mesai', type: 'gelir', color: '#22c55e', icon: 'briefcase', active: true },
-  { id: 'tag_avans', name: 'Maaş / Avans', type: 'gelir', color: '#0ea5e9', icon: 'wallet', active: true },
+  { id: 'tag_maas_yeni_ay', name: 'Maaş (Yeni Ay)', type: 'gelir', color: '#10b981', icon: 'sparkles', active: true },
+  { id: 'tag_avans', name: 'Avans', type: 'gelir', color: '#0ea5e9', icon: 'wallet', active: true },
   { id: 'tag_iade', name: 'İade / Geri Ödeme', type: 'gelir', color: '#84cc16', icon: 'trending-up', active: true },
 ];
 

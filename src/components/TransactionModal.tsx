@@ -1,9 +1,17 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowLeftRight, Banknote, Building2, Check, Plus, Trash2, X } from 'lucide-react';
+import { ArrowLeftRight, Banknote, Building2, Check, Plus, Sparkles, Trash2, X } from 'lucide-react';
 import type { Transaction, TransactionType, WalletType } from '../types/finance';
 import { useFinance } from '../store/FinanceContext';
-import { formatTRY, getTodayIso, normalizeText, parseMoneyInput } from '../lib/calculations';
+import {
+  formatMonthLabel,
+  formatTRY,
+  getTodayIso,
+  isSalaryRolloverTag,
+  normalizeText,
+  parseMoneyInput,
+  shiftMonth,
+} from '../lib/calculations';
 import { TAG_COLOR_OPTIONS, TagIcon } from './TagIcon';
 
 export interface TransactionDraft {
@@ -27,9 +35,12 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ open, draft,
   const {
     dataset,
     selectedMonth,
+    activePeriod,
     monthBudgets,
+    monthSummary,
     budgetProgress,
     saveTransaction,
+    recordSalaryAndStartNextMonth,
     deleteTransaction,
     saveTag,
   } = useFinance();
@@ -41,6 +52,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ open, draft,
   const [wallet, setWallet] = useState<WalletType>('Banka');
   const [targetWallet, setTargetWallet] = useState<WalletType>('Nakit');
   const [date, setDate] = useState(getTodayIso());
+  const [periodMonth, setPeriodMonth] = useState(selectedMonth);
   const [primaryTag, setPrimaryTag] = useState('');
   const [extraTags, setExtraTags] = useState<string[]>([]);
   const [extraTagInput, setExtraTagInput] = useState('');
@@ -60,13 +72,18 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ open, draft,
       setWallet(editing.wallet);
       setTargetWallet(editing.targetWallet ?? (editing.wallet === 'Banka' ? 'Nakit' : 'Banka'));
       setDate(editing.date);
+      setPeriodMonth(editing.month);
       setPrimaryTag(editing.primaryTag);
       setExtraTags(editing.extraTags ?? []);
       setBudgetItemId(editing.budgetItemId ?? '');
       setNote(editing.note ?? '');
     } else {
       const today = getTodayIso();
-      const defaultDate = today.startsWith(selectedMonth) ? today : `${selectedMonth}-01`;
+      // Always default to today's real date when adding to the active salary period (e.g. Jan 1 inside Dec period!)
+      const defaultDate =
+        selectedMonth === activePeriod || today.startsWith(selectedMonth)
+          ? today
+          : `${selectedMonth}-01`;
       setType(draft?.initialType ?? 'gider');
       setAmountStr(draft?.initialAmount ? String(draft.initialAmount) : '');
       setWallet(draft?.initialWallet ?? dataset.settings.defaultWallet ?? 'Banka');
@@ -75,6 +92,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ open, draft,
           ((draft?.initialWallet ?? dataset.settings.defaultWallet) === 'Banka' ? 'Nakit' : 'Banka')
       );
       setDate(defaultDate);
+      setPeriodMonth(selectedMonth);
       setPrimaryTag(draft?.initialPrimaryTag ?? '');
       setExtraTags([]);
       setBudgetItemId(draft?.initialBudgetItemId ?? '');
@@ -83,7 +101,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ open, draft,
     setExtraTagInput('');
     setShowNewTag(false);
     setNewTagName('');
-  }, [open, editing, draft, selectedMonth, dataset.settings.defaultWallet]);
+  }, [open, editing, draft, selectedMonth, activePeriod, dataset.settings.defaultWallet]);
 
   // Sort primary tags by real usage frequency so most-used tags appear first
   const availableTags = useMemo(() => {
@@ -173,10 +191,22 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ open, draft,
     return null;
   }, [type, budgetItemId, matchingBudgetsForTag, budgetProgress]);
 
+  const periodOptions = useMemo(() => {
+    const base = new Set<string>([
+      shiftMonth(selectedMonth, -1),
+      selectedMonth,
+      shiftMonth(selectedMonth, 1),
+      periodMonth,
+    ]);
+    return [...base].sort().reverse();
+  }, [selectedMonth, periodMonth]);
+
   if (!open) return null;
 
   const parsedAmount = parseMoneyInput(amountStr);
   const canSubmit = !isNaN(parsedAmount) && parsedAmount > 0 && (type === 'transfer' || primaryTag.trim().length > 0);
+  const isNewSalaryRollover = !editing && type === 'gelir' && isSalaryRolloverTag(primaryTag);
+  const rolloverNextMonth = shiftMonth(selectedMonth, 1);
 
   const handleSelectPrimaryTag = (tagName: string) => {
     if (normalizeText(primaryTag) === normalizeText(tagName)) {
@@ -229,15 +259,32 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ open, draft,
     e.preventDefault();
     if (!canSubmit) return;
 
+    const cleanAmount = Math.round(parsedAmount * 100) / 100;
+
+    if (isNewSalaryRollover) {
+      await recordSalaryAndStartNextMonth({
+        date,
+        targetMonth: rolloverNextMonth,
+        type: 'gelir',
+        wallet,
+        amount: cleanAmount,
+        primaryTag: primaryTag.trim(),
+        extraTags,
+        note: note.trim() || `${formatMonthLabel(rolloverNextMonth)} maaşı`,
+      });
+      onClose();
+      return;
+    }
+
     await saveTransaction({
       id: editing?.id,
       createdAt: editing?.createdAt,
       date,
-      month: date.slice(0, 7),
+      month: periodMonth || selectedMonth,
       type,
       wallet,
       targetWallet: type === 'transfer' ? targetWallet : undefined,
-      amount: Math.round(parsedAmount * 100) / 100,
+      amount: cleanAmount,
       primaryTag: type === 'transfer' ? 'Transfer' : primaryTag.trim(),
       extraTags: type === 'transfer' ? [] : extraTags,
       budgetItemId: type === 'gider' && budgetItemId ? budgetItemId : undefined,
@@ -368,14 +415,33 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ open, draft,
               </div>
             )}
 
-            <div>
-              <label className="block text-xs font-medium text-slate-400 mb-1.5">Tarih</label>
-              <input
-                type="date"
-                value={date}
-                onChange={(e) => setDate(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-400 rounded-xl px-3.5 py-2.5 text-sm text-slate-100 outline-none"
-              />
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1.5">Tarih</label>
+                <input
+                  type="date"
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-400 rounded-xl px-2.5 py-2.5 text-xs text-slate-100 outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1.5">
+                  Bütçe Dönemi
+                </label>
+                <select
+                  value={isNewSalaryRollover ? rolloverNextMonth : periodMonth}
+                  disabled={isNewSalaryRollover}
+                  onChange={(e) => setPeriodMonth(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-400 rounded-xl px-2.5 py-2.5 text-xs text-slate-100 outline-none disabled:opacity-70"
+                >
+                  {periodOptions.map((m) => (
+                    <option key={m} value={m}>
+                      {formatMonthLabel(m)}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
           </div>
 
@@ -473,6 +539,43 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ open, draft,
                   );
                 })}
               </div>
+
+              {/* Live Salary Rollover Preview */}
+              {isNewSalaryRollover && (
+                <div className="p-3.5 rounded-2xl bg-emerald-500/12 border border-emerald-400/40 space-y-1.5 text-xs">
+                  <div className="flex items-center gap-1.5 text-emerald-300 font-bold">
+                    <Sparkles className="w-4 h-4 shrink-0" />
+                    <span>
+                      Yeni Döneme Geçilecek: {formatMonthLabel(rolloverNextMonth)}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-emerald-100/90 leading-relaxed">
+                    <strong>{formatMonthLabel(selectedMonth)}</strong> kalan bakiyeniz (Banka:{' '}
+                    <span className="tabular-nums font-semibold">
+                      {formatTRY(monthSummary.bankBalance)}
+                    </span>
+                    {monthSummary.cashBalance !== 0 && (
+                      <>
+                        {' '}• Nakit:{' '}
+                        <span className="tabular-nums font-semibold">
+                          {formatTRY(monthSummary.cashBalance)}
+                        </span>
+                      </>
+                    )}
+                    ) yeni aya başlangıç olarak devredilecek ve bu maaş{' '}
+                    <strong>{formatMonthLabel(rolloverNextMonth)}</strong> dönemine işlenecek.
+                  </p>
+                  {!isNaN(parsedAmount) && parsedAmount > 0 && (
+                    <div className="pt-1 text-[11px] text-emerald-200 font-semibold tabular-nums">
+                      Yeni {wallet} Bakiyesi:{' '}
+                      {formatTRY(
+                        (wallet === 'Banka' ? monthSummary.bankBalance : monthSummary.cashBalance) +
+                          parsedAmount
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Live Budget Impact Pill */}
               {type === 'gider' && primaryTag && (
@@ -653,7 +756,11 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ open, draft,
               disabled={!canSubmit}
               className="flex-1 py-3.5 rounded-2xl bg-gradient-to-r from-emerald-400 to-cyan-500 text-slate-950 font-bold text-sm shadow-lg shadow-emerald-500/20 disabled:opacity-40 disabled:cursor-not-allowed hover:brightness-105 transition cursor-pointer"
             >
-              {editing ? 'Değişiklikleri Kaydet' : 'İşlemi Kaydet'}
+              {editing
+                ? 'Değişiklikleri Kaydet'
+                : isNewSalaryRollover
+                  ? `Maaşı Kaydet ve ${formatMonthLabel(rolloverNextMonth)} Ayına Geç`
+                  : 'İşlemi Kaydet'}
             </button>
           </div>
         </form>

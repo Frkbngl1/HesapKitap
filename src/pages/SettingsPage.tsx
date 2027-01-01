@@ -30,6 +30,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onOpenTransaction })
   const {
     dataset,
     selectedMonth,
+    activePeriod,
+    setActivePeriod,
     monthConfig,
     connection,
     syncStatus,
@@ -175,11 +177,29 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onOpenTransaction })
     <div className="space-y-4">
       {/* 1. MONTH OPENING BALANCES */}
       <section className="rounded-3xl p-4 sm:p-5 bg-slate-900/90 border border-slate-800 space-y-3.5">
-        <div className="flex items-center gap-2">
-          <Wallet className="w-4 h-4 text-emerald-400" />
-          <h2 className="text-sm font-bold text-white">
-            {formatMonthLabel(selectedMonth)} — Başlangıç Bakiyeleri
-          </h2>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Wallet className="w-4 h-4 text-emerald-400" />
+            <h2 className="text-sm font-bold text-white">
+              {formatMonthLabel(selectedMonth)} — Başlangıç Bakiyeleri
+            </h2>
+          </div>
+          {selectedMonth !== activePeriod ? (
+            <button
+              type="button"
+              onClick={() => {
+                setActivePeriod(selectedMonth);
+                showToast(`${formatMonthLabel(selectedMonth)} aktif dönem olarak ayarlandı.`);
+              }}
+              className="text-[11px] px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-semibold cursor-pointer shrink-0"
+            >
+              Aktif Dönem Yap
+            </button>
+          ) : (
+            <span className="text-[10px] px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 font-semibold shrink-0">
+              Aktif Dönem
+            </span>
+          )}
         </div>
 
         <form onSubmit={handleSaveOpeningBalances} className="space-y-3">

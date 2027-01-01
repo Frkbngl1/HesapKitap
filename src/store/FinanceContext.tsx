@@ -20,6 +20,8 @@ import {
   propagateBudgetDeleteToFutureMonths,
   propagateBudgetUpsertToFutureMonths,
   resolveBudgetsForMonth,
+  SALARY_ROLLOVER_TAG_ID,
+  SALARY_ROLLOVER_TAG_NAME,
   shiftMonth,
 } from '../lib/calculations';
 import { createDemoDataset, createTemplateBudgetsForMonth } from '../lib/seedData';
@@ -43,7 +45,9 @@ interface ToastMessage {
 interface FinanceContextValue {
   dataset: FinanceDataset;
   selectedMonth: string;
+  activePeriod: string;
   setSelectedMonth: (month: string) => void;
+  setActivePeriod: (month: string) => void;
   goPrevMonth: () => void;
   goNextMonth: () => void;
 
@@ -67,6 +71,9 @@ interface FinanceContextValue {
   resetDemoData: () => void;
 
   saveTransaction: (tx: Omit<Transaction, 'id' | 'createdAt'> & { id?: string; createdAt?: string }) => Promise<void>;
+  recordSalaryAndStartNextMonth: (
+    tx: Omit<Transaction, 'id' | 'createdAt' | 'month'> & { targetMonth?: string }
+  ) => Promise<void>;
   deleteTransaction: (id: string) => Promise<void>;
 
   saveBudgetItem: (item: Omit<BudgetItem, 'id'> & { id?: string }) => Promise<void>;
@@ -89,6 +96,59 @@ const FinanceContext = createContext<FinanceContextValue | null>(null);
 
 const PRIVACY_KEY = 'hesapkitap_privacy_v1';
 const COMPLETED_BUDGETS_KEY = 'hesapkitap_completed_budgets_v1';
+const ACTIVE_PERIOD_KEY = 'hesapkitap_active_period_v1';
+
+const SALARY_ROLLOVER_TAG_DEF: Tag = {
+  id: SALARY_ROLLOVER_TAG_ID,
+  name: SALARY_ROLLOVER_TAG_NAME,
+  type: 'gelir',
+  color: '#10b981',
+  icon: 'sparkles',
+  active: true,
+};
+
+function ensureSalaryRolloverTag(dataset: FinanceDataset): FinanceDataset {
+  const hasTag = dataset.tags.some(
+    (t) =>
+      t.id === SALARY_ROLLOVER_TAG_ID ||
+      normalizeText(t.name) === normalizeText(SALARY_ROLLOVER_TAG_NAME)
+  );
+  if (hasTag) return dataset;
+  return {
+    ...dataset,
+    tags: [...dataset.tags, SALARY_ROLLOVER_TAG_DEF],
+  };
+}
+
+function loadSavedActivePeriod(dataset: FinanceDataset): string {
+  try {
+    const saved = localStorage.getItem(ACTIVE_PERIOD_KEY);
+    if (saved && /^\d{4}-\d{2}$/.test(saved)) return saved;
+  } catch {
+    // ignore
+  }
+  // If no active period saved yet, pick the latest month that has actual data (respecting salary cycle!)
+  const monthsWithData = [
+    ...new Set([
+      ...dataset.transactions.map((t) => t.month),
+      ...dataset.months.map((m) => m.month),
+    ]),
+  ]
+    .filter((m) => /^\d{4}-\d{2}$/.test(m))
+    .sort();
+  if (monthsWithData.length > 0) {
+    return monthsWithData[monthsWithData.length - 1];
+  }
+  return getCurrentMonthKey();
+}
+
+function persistActivePeriod(month: string): void {
+  try {
+    localStorage.setItem(ACTIVE_PERIOD_KEY, month);
+  } catch {
+    // ignore
+  }
+}
 
 function loadLocalCompletedMap(): Record<string, boolean> {
   try {
@@ -125,9 +185,21 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [connection, setConnection] = useState<ConnectionConfig>(() => loadConnectionConfig());
   const [dataset, setDataset] = useState<FinanceDataset>(() => {
     const cached = loadCachedDataset();
-    return cached ?? createDemoDataset();
+    return ensureSalaryRolloverTag(cached ?? createDemoDataset());
   });
-  const [selectedMonth, setSelectedMonth] = useState<string>(() => getCurrentMonthKey());
+  const [activePeriod, setActivePeriodState] = useState<string>(() => {
+    const cached = loadCachedDataset();
+    return loadSavedActivePeriod(cached ?? createDemoDataset());
+  });
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => {
+    const cached = loadCachedDataset();
+    return loadSavedActivePeriod(cached ?? createDemoDataset());
+  });
+
+  const setActivePeriod = useCallback((month: string) => {
+    setActivePeriodState(month);
+    persistActivePeriod(month);
+  }, []);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(() =>
     loadConnectionConfig().mode === 'sheets' ? 'idle' : 'demo'
   );
@@ -175,7 +247,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setSyncError(null);
     try {
       const remote = await sheetsApi.fetchAll(connection);
-      setDataset(mergeLocalCompletedFlags(remote));
+      setDataset(ensureSalaryRolloverTag(mergeLocalCompletedFlags(remote)));
       setSyncStatus('synced');
       setLastSyncedAt(new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }));
     } catch (err) {
@@ -206,7 +278,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
           saveConnectionConfig(merged);
           setConnection(merged);
           const remote = await sheetsApi.fetchAll(merged);
-          setDataset(mergeLocalCompletedFlags(remote));
+          setDataset(ensureSalaryRolloverTag(mergeLocalCompletedFlags(remote)));
           setSyncStatus('synced');
           setLastSyncedAt(new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }));
           showToast(`"${ping.sheetName}" tablosuna bağlanıldı!`, 'success');
@@ -298,10 +370,11 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const saveTransaction = useCallback(
     async (input: Omit<Transaction, 'id' | 'createdAt'> & { id?: string; createdAt?: string }) => {
+      const targetMonth = input.month || selectedMonth;
       const tx: Transaction = {
         ...input,
         id: input.id ?? generateId('tx'),
-        month: input.date.slice(0, 7),
+        month: targetMonth,
         createdAt: input.createdAt ?? new Date().toISOString(),
       };
 
@@ -335,7 +408,94 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         await sheetsApi.saveTransaction(connection, tx);
       });
     },
-    [connection, dataset.budgets, showToast, syncWrite]
+    [connection, dataset.budgets, selectedMonth, showToast, syncWrite]
+  );
+
+  const recordSalaryAndStartNextMonth = useCallback(
+    async (input: Omit<Transaction, 'id' | 'createdAt' | 'month'> & { targetMonth?: string }) => {
+      const sourceMonth = selectedMonth;
+      const nextMonth = input.targetMonth || shiftMonth(sourceMonth, 1);
+
+      // Carry over exact closing balances of the previous period (before salary)
+      const carriedBank = monthSummary.bankBalance;
+      const carriedCash = monthSummary.cashBalance;
+
+      const existingNextMonth = dataset.months.find((m) => m.month === nextMonth);
+      const nextMonthConfig: MonthConfig = {
+        month: nextMonth,
+        bankOpeningBalance: carriedBank,
+        cashOpeningBalance: carriedCash,
+        sundayHours: existingNextMonth?.sundayHours ?? 0,
+        saturdayHours: existingNextMonth?.saturdayHours ?? 0,
+        holidayDays: existingNextMonth?.holidayDays ?? 0,
+        note: `${sourceMonth} döneminden maaş ile devredildi`,
+      };
+
+      // Prepare fixed budgets for nextMonth (resetting completed flags!)
+      const nextResolved = resolveBudgetsForMonth(dataset.budgets, nextMonth);
+      const shouldCopyBudgets =
+        nextResolved.inheritedFromMonth !== null && nextResolved.items.length > 0;
+
+      const salaryTx: Transaction = {
+        ...input,
+        id: generateId('tx'),
+        month: nextMonth,
+        type: 'gelir',
+        primaryTag: SALARY_ROLLOVER_TAG_NAME,
+        createdAt: new Date().toISOString(),
+      };
+
+      // Ensure the special tag is also persisted to Sheets Etiketler tab
+      const salaryTag =
+        dataset.tags.find(
+          (t) =>
+            t.id === SALARY_ROLLOVER_TAG_ID ||
+            normalizeText(t.name) === normalizeText(SALARY_ROLLOVER_TAG_NAME)
+        ) ?? SALARY_ROLLOVER_TAG_DEF;
+
+      setDataset((prev) => {
+        const otherMonths = prev.months.filter((m) => m.month !== nextMonth);
+        const budgets = shouldCopyBudgets
+          ? [...prev.budgets.filter((b) => b.month !== nextMonth), ...nextResolved.items]
+          : prev.budgets;
+        return {
+          ...prev,
+          months: [...otherMonths, nextMonthConfig],
+          budgets,
+          transactions: [salaryTx, ...prev.transactions],
+        };
+      });
+
+      setActivePeriod(nextMonth);
+      setSelectedMonth(nextMonth);
+      showToast(`Maaş kaydedildi! ${nextMonth} dönemi devir bakiyesiyle başlatıldı.`);
+
+      await syncWrite(async () => {
+        await sheetsApi.saveTag(connection, salaryTag);
+        await sheetsApi.saveMonthConfig(connection, nextMonthConfig);
+        if (shouldCopyBudgets) {
+          await sheetsApi.copyBudgetsToMonth(
+            connection,
+            nextResolved.inheritedFromMonth!,
+            nextMonth,
+            nextResolved.items
+          );
+        }
+        await sheetsApi.saveTransaction(connection, salaryTx);
+      });
+    },
+    [
+      connection,
+      dataset.budgets,
+      dataset.months,
+      dataset.tags,
+      monthSummary.bankBalance,
+      monthSummary.cashBalance,
+      selectedMonth,
+      setActivePeriod,
+      showToast,
+      syncWrite,
+    ]
   );
 
   const deleteTransaction = useCallback(
@@ -775,7 +935,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const value: FinanceContextValue = {
     dataset,
     selectedMonth,
+    activePeriod,
     setSelectedMonth,
+    setActivePeriod,
     goPrevMonth,
     goNextMonth,
     monthConfig,
@@ -794,6 +956,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     updateConnection,
     resetDemoData,
     saveTransaction,
+    recordSalaryAndStartNextMonth,
     deleteTransaction,
     saveBudgetItem,
     toggleBudgetCompleted,

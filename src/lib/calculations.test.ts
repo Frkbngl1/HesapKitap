@@ -1,16 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
   computeBudgetProgress,
+  computeDailyTrend,
   computeExtraTagSummary,
   computeMonthSummary,
   computeOvertime,
   computePlannedTry,
   computeRunningBalances,
   computeTagBreakdown,
+  isSalaryRolloverTag,
   parseMoneyInput,
   propagateBudgetDeleteToFutureMonths,
   propagateBudgetUpsertToFutureMonths,
   resolveBudgetsForMonth,
+  SALARY_ROLLOVER_TAG_NAME,
 } from './calculations';
 import type { BudgetItem, MonthConfig, Tag, Transaction } from '../types/finance';
 
@@ -566,5 +569,55 @@ describe('computeExtraTagSummary', () => {
     const market = summary.find((s) => s.tagName === 'Market');
     expect(market?.extraOnlyAmount).toBe(2000);
     expect(market?.combinedAmount).toBe(2000);
+  });
+});
+
+describe('salary cycle (cross-month dates & Maaş Yeni Ay tag)', () => {
+  it('recognizes the dedicated salary rollover tag and handles January dates inside December period', () => {
+    expect(isSalaryRolloverTag(SALARY_ROLLOVER_TAG_NAME)).toBe(true);
+    expect(isSalaryRolloverTag('Avans')).toBe(false);
+
+    const decConfig: MonthConfig = {
+      month: '2026-12',
+      bankOpeningBalance: 10000,
+      cashOpeningBalance: 0,
+      sundayHours: 0,
+      saturdayHours: 0,
+      holidayDays: 0,
+    };
+    const txs: Transaction[] = [
+      {
+        id: 't1',
+        date: '2026-12-30',
+        month: '2026-12',
+        type: 'gider',
+        wallet: 'Banka',
+        amount: 2000,
+        primaryTag: 'Alışveriş',
+        extraTags: [],
+        note: '',
+        createdAt: '2026-12-30T10:00:00Z',
+      },
+      {
+        id: 't2',
+        date: '2027-01-01',
+        month: '2026-12', // Salary cycle: Jan 1 expense still in December period
+        type: 'gider',
+        wallet: 'Banka',
+        amount: 500,
+        primaryTag: 'Sigara',
+        extraTags: [],
+        note: '1 Ocak harcaması',
+        createdAt: '2027-01-01T10:00:00Z',
+      },
+    ];
+
+    const summary = computeMonthSummary(decConfig, txs, [], 7.64);
+    expect(summary.bankBalance).toBe(7500);
+
+    const trend = computeDailyTrend(decConfig, txs, [], 7.64);
+    expect(trend).toHaveLength(2);
+    expect(trend[1].label).toBe('1 Oca');
+    expect(trend[1].totalBalance).toBe(7500);
   });
 });
